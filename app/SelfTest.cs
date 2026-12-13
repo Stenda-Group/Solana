@@ -162,6 +162,7 @@ static class SelfTest
         Take(@"data\7952987A\menu_style.ini", "display_mode = borderless\r\nfg_backend = ngx\r\n");
         var info = Ports.Inspect(port);
         Check("port detected as LarpCity 1.3.0 with its script", info is { Kind: "LarpCity", Version: "1.3.0", Script: true });
+        Check("a real drive is searched for ports", !Ports.IsAlias(Path.GetPathRoot(Environment.SystemDirectory)!));
         Check("data folders listed", Ports.Profiles(info!).SequenceEqual(new[] { "data", "data-coop" }));
         return info!;
     }

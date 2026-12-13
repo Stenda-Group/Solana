@@ -157,7 +157,7 @@ static class Ports
         foreach (var f in new[] { Environment.GetFolderPath(Environment.SpecialFolder.Desktop), downloads,
                      Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments) }.Where(Directory.Exists))
             queue.Enqueue((f, 1));
-        foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
+        foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady && !IsAlias(d.Name)))
             queue.Enqueue((d.RootDirectory.FullName, 0));
         while (queue.Count > 0 && deadline.ElapsedMilliseconds < 10000)
         {
@@ -312,6 +312,17 @@ static class Ports
     }
 
     // The folder of the title inside a data folder (data\7952987A): the one that has settings.ini, else the only one.
+    // A letter made by "subst" shows a folder of another drive a second time: its ports would be listed twice, and
+    // deleting the "copy" would delete the port itself.
+    internal static bool IsAlias(string drive)
+    {
+        var target = new System.Text.StringBuilder(600);
+        return QueryDosDevice(drive.TrimEnd('\\'), target, target.Capacity) > 0 && target.ToString().StartsWith(@"\??\", StringComparison.Ordinal);
+    }
+
+    [System.Runtime.InteropServices.DllImport("kernel32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    static extern uint QueryDosDevice(string name, System.Text.StringBuilder target, int size);
+
     public static string? TitleDir(string dataDir)
     {
         try
