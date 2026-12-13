@@ -336,3 +336,9 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 .subnav { align-items: center; }
 .subnav select.field { min-width: 0; padding: 6px 10px; }
 @media (max-width: 1100px) { .prow { grid-template-columns: minmax(130px, 160px) minmax(0, 1fr) auto; } .prow .pinfo { grid-column: 1 / -1; grid-row: 2; } .prow .badges { flex-wrap: wrap; } }
+/* The splash: over the page, under the toasts and the window's buttons; the window can still be moved by it. */
+#splash { position: fixed; inset: 0; z-index: 15; display: grid; place-content: center; justify-items: center; gap: 26px; background: var(--bg); transition: opacity .4s; -webkit-app-region: drag; app-region: drag; }
+#splash.gone { opacity: 0; pointer-events: none; }
+#splash img { height: 120px; filter: drop-shadow(0 10px 30px rgba(255, 46, 136, .4)); }
+#splash i { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .14); border-top-color: var(--pink, #ff2e88); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }

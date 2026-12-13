@@ -581,12 +581,8 @@ function trailer() {
     fresh.addEventListener('playing', () => box.classList.add('on'), { once: true });
     fresh.addEventListener('ended', () => { fresh.currentTime = 3; fresh.play(); });
   }
-  // While the game runs it only plays when this window is the one in front: the game keeps the graphics card.
-  const video = box.firstChild, play = !S.running || document.hasFocus();
-  if (play === video.paused) play ? video.play().catch(() => { }) : video.pause();
+  if (box.firstChild.paused) box.firstChild.play().catch(() => { });
 }
-window.addEventListener('focus', () => { if (S) trailer(); });
-window.addEventListener('blur', () => { if (S) trailer(); });
 document.addEventListener('visibilitychange', () => { if (S) trailer(); });
 
 // What the current page shows of the state: redrawn by the timer only when this changes.
@@ -804,6 +800,8 @@ document.addEventListener('input', e => {
 // ---------- Start ----------
 (async () => {
   setLanguage(systemLanguage());
+  // The server is asked at once (who is signed in, what the home page shows) while the ports are looked for.
+  const home = call('home').catch(() => null);
   try {
     S = await call('state');
     setLanguage(S.language || systemLanguage());
@@ -811,10 +809,17 @@ document.addEventListener('input', e => {
     S = await call('scan');
   } catch (e) { toast(errorText(e), 'bad'); }
   scanning = false;
+  // The splash stays until the account is known, so that the page is not seen signed out and then drawn again;
+  // a server that takes more than six seconds is no longer waited for, and its answer is drawn when it comes.
+  const answered = await Promise.race([home, new Promise(done => setTimeout(done, 6000, null))]);
+  try { if (answered) S = await call('state'); } catch { }
   render();
+  const splash = $('#splash');
+  splash.classList.add('gone');
+  setTimeout(() => splash.remove(), 500);
+  if (!answered) home.then(late => late && call('state').then(r => { S = r; render(false); })).catch(() => { });
   loadCatalog();
   setInterval(loadCatalog, 30 * 60 * 1000);
-  call('home').then(r => { S = r; render(false); }).catch(() => { });
   checkQuietly();
   setInterval(checkQuietly, 30 * 60 * 1000);
   tick();
