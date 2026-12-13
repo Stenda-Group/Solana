@@ -287,6 +287,7 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 .auth h2 { margin-top: 0; }
 .btn.discord { background: #5865f2; border-color: transparent; color: #fff; justify-content: center; }
 .btn.discord:hover:not(:disabled) { background: #6b77ff; }
+.btn.discord svg { width: 20px; height: 20px; fill: currentColor; stroke: none; }
 .btn.wide { width: 100%; justify-content: center; padding: 11px 16px; }
 .or { display: flex; align-items: center; gap: 12px; color: var(--faint); font-size: 12px; }
 .or::before, .or::after { content: ""; flex: 1; height: 1px; background: var(--line); }
