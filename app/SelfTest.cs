@@ -105,7 +105,7 @@ static class SelfTest
         string Fit(string id, Gpu g) => Catalog.Fit(Ports.DefById(id), g);
         Check("fit: an RTX runs LarpCity, VODKA, Clancy and Funk; VIctory Bogdy is experimental on it",
             Fit("larpcity", rtx) == "ok" && Fit("vodka", rtx) == "ok" && Fit("clancy", rtx) == "ok" && Fit("funk", rtx) == "ok" && Fit("victory", rtx) == "experimental");
-        Check("fit: a Radeon is refused by VODKA, at home on VIctory Bogdy, untested on Funk", Fit("vodka", amd) == "no" && Fit("victory", amd) == "ok" && Fit("funk", amd) == "untested" && Fit("larpcity", amd) == "ok");
+        Check("fit: a Radeon is experimental on VODKA, at home on VIctory Bogdy, untested on Funk", Fit("vodka", amd) == "experimental" && Fit("victory", amd) == "ok" && Fit("funk", amd) == "untested" && Fit("larpcity", amd) == "ok");
         Check("fit: a GTX is refused by VODKA only", Fit("vodka", gtx) == "no" && Fit("larpcity", gtx) == "ok");
     }
 

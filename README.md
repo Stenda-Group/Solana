@@ -38,7 +38,7 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
 | Port | In short | Multiplayer |
 |---|---|---|
 | [LarpCity](https://github.com/larpcity/larp) | The most followed port, a full package | ✅ |
-| [VODKA](https://github.com/skuza-oss/vodka) | Focused on frame rate, NVIDIA RTX only | ✅ |
+| [VODKA](https://github.com/skuza-oss/vodka) | Focused on frame rate: NVIDIA RTX, AMD Radeon experimental | ✅ |
 | [Clancy](https://github.com/ka1qux/clancy-larp) | NVIDIA, AMD and Intel, with its own launcher | ✅ new |
 | [Funk Larp](https://github.com/funkyraptorzz/funk-larp) | Tuned on a GeForce RTX | ✅ new |
 | [VIctory Bogdy](https://github.com/ByBogdy/victory-bogdy) | Made for AMD Radeon cards | ✅ new |

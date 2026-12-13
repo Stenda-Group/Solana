@@ -99,7 +99,9 @@ static class Catalog
     public static string Fit(PortDef def, Gpu gpu) => def.Id switch
     {
         "larpcity" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
-        "vodka" => gpu.Rtx ? "ok" : "no",
+        // VODKA 0.7.0: "Experimental AMD Radeon support", for Radeon RDNA 2 and newer.
+        // shortcut: every Radeon is told "experimental", those older than the RX 6000 too; read the model if one asks.
+        "vodka" => gpu.Rtx ? "ok" : gpu.Vendor == "amd" ? "experimental" : "no",
         "victory" => gpu.Vendor == "amd" ? "ok" : gpu.Vendor == "nvidia" ? "experimental" : "untested",
         "clancy" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
         "funk" => gpu.Rtx ? "ok" : "untested",

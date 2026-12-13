@@ -127,7 +127,7 @@ function gpuCard(withPreset) {
     <div class="gpu"><div class="chip">${ICON.chip}</div><div class="grow"><b style="font-size:16px">${esc(g.name || t('gpu.unknown'))}</b><div class="muted small">${vram()}</div></div>${preset}</div>
     <ul class="advice">
       <li>${t('adv.port.' + a.variant)}</li>
-      <li>${t(g.rtx ? 'adv.vodka.yes' : 'adv.vodka.no')}</li>
+      <li>${t(g.rtx ? 'adv.vodka.yes' : g.vendor === 'amd' ? 'adv.vodka.amd' : 'adv.vodka.no')}</li>
       <li>${t(a.seriesS ? 'adv.console.s' : 'adv.console.x')}</li>
       <li>${t('adv.fg.' + a.frameGeneration)}</li>
     </ul></div>`;
