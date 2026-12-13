@@ -1,0 +1,1125 @@
+// LeonidaOnline: two-player co-op for GTA VI (Xbox Series build 1.0.2.1) under larp and its forks.
+//
+// ViceHook plugin (.asi). Step 1: each game sends its player's position and heading to the other over
+// direct UDP (no third-party server); on the other side a ped follows them, smoothed, with the player's
+// name above its head. F6 opens a console: chat with the partner, and a few commands.
+//
+// Settings: LeonidaOnline.ini beside LeonidaOnline.asi (written by LeonidaOnline.exe), or the file named by
+// the LEONIDA_INI environment variable (two instances on one PC). Log: LeonidaOnline.log beside the .ini.
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <windows.h>
+
+#include <atomic>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <deque>
+#include <mutex>
+#include <string>
+
+#include "natives.h"
+#include "protocol.h"
+
+namespace {
+
+HMODULE g_module;
+
+// ---------------------------------------------------------------------------
+// Settings and log
+// ---------------------------------------------------------------------------
+struct Settings {
+    std::string name = "Player";
+    bool host = true;
+    std::string address = "127.0.0.1";  // the host, when joining
+    int port = 27350;                   // the host's port
+    int localPort = 0;                  // the joiner's local port (0: any)
+    uint64_t model = 0;                 // the character the partner sees for you (0: Jason hosts, Lucia joins)
+    uint32_t color = 0xFFFFFFFF;        // your name's colour on the partner's screen
+    bool nameTag = true;
+    bool guestCheats = false;           // host: the partner may open ViceMenu (F4)
+    int delayMs = 100;                  // render delay, to interpolate between packets
+    std::string language = "en";
+} S;
+
+// The game's two leads (player_story000_00 and _01), told apart on screen: a Jason save plays _01.
+constexpr uint64_t LUCIA = 0x6B13B6B43F959856ull, JASON = 0xFBF1DAE41545B75Dull;
+
+std::wstring g_dir;  // folder of the .ini and the log
+std::mutex g_logLock;
+
+// The in-game console's lines (F6). Any thread may print; lock order: g_peerLock, then g_consoleLock.
+constexpr uint32_t C_GREY = 0x8A93A3FF, C_WHITE = 0xFFFFFFFF, C_ORANGE = 0xFF7A1AFF, C_RED = 0xF5364CFF, C_GREEN = 0x3DDC84FF;
+struct Line {
+    std::string text;
+    uint32_t color;
+};
+std::mutex g_consoleLock;
+std::deque<Line> g_lines;
+
+void consolePrint(std::string text, uint32_t color) {
+    std::lock_guard<std::mutex> l(g_consoleLock);
+    g_lines.push_back({std::move(text), color});
+    while (g_lines.size() > 80) g_lines.pop_front();
+}
+
+void logf(const char* fmt, ...) {
+    char line[512];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(line, sizeof(line), fmt, a);
+    va_end(a);
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    std::lock_guard<std::mutex> l(g_logLock);
+    FILE* f = _wfopen((g_dir + L"\\LeonidaOnline.log").c_str(), L"a");
+    if (!f) return;
+    fprintf(f, "%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, line);
+    fclose(f);
+    consolePrint(line, C_GREY);  // the log is the console's background noise
+}
+
+std::string readString(const std::wstring& ini, const wchar_t* key, const char* def) {
+    wchar_t w[256];
+    std::wstring d(def, def + strlen(def));
+    GetPrivateProfileStringW(L"leonida", key, d.c_str(), w, 256, ini.c_str());
+    char u[512];
+    WideCharToMultiByte(CP_UTF8, 0, w, -1, u, sizeof(u), nullptr, nullptr);
+    return u;
+}
+
+void loadSettings() {
+    wchar_t path[MAX_PATH];
+    std::wstring ini;
+    DWORD n = GetEnvironmentVariableW(L"LEONIDA_INI", path, MAX_PATH);
+    if (n > 0 && n < MAX_PATH) {
+        ini = path;
+    } else {
+        GetModuleFileNameW(g_module, path, MAX_PATH);
+        ini = path;
+        ini = ini.substr(0, ini.find_last_of(L"\\/")) + L"\\LeonidaOnline.ini";
+    }
+    g_dir = ini.substr(0, ini.find_last_of(L"\\/"));
+
+    S.name = readString(ini, L"name", "Player");
+    if (S.name.size() > NAME_MAX - 1) S.name.resize(NAME_MAX - 1);
+    S.host = readString(ini, L"mode", "host") != "join";
+    S.address = readString(ini, L"address", "127.0.0.1");
+    S.port = GetPrivateProfileIntW(L"leonida", L"port", 27350, ini.c_str());
+    S.localPort = GetPrivateProfileIntW(L"leonida", L"local_port", 0, ini.c_str());
+    S.nameTag = GetPrivateProfileIntW(L"leonida", L"name_tag", 1, ini.c_str()) != 0;
+    S.guestCheats = GetPrivateProfileIntW(L"leonida", L"guest_cheats", 0, ini.c_str()) != 0;
+    S.delayMs = GetPrivateProfileIntW(L"leonida", L"delay_ms", 100, ini.c_str());
+    S.language = readString(ini, L"language", "en");
+    S.model = _strtoui64(readString(ini, L"character", "0").c_str(), nullptr, 0);
+    if (!S.model) S.model = S.host ? JASON : LUCIA;
+    S.color = (uint32_t)_strtoui64(readString(ini, L"color", "0xFFFFFFFF").c_str(), nullptr, 0) | 0xFF;
+    logf("settings: %s, name \"%s\", %s:%d, character 0x%016llX, colour %08X, language %s (%ls)", S.host ? "host" : "join",
+         S.name.c_str(), S.address.c_str(), S.port, (unsigned long long)S.model, S.color, S.language.c_str(), ini.c_str());
+}
+
+// ---------------------------------------------------------------------------
+// HUD texts (the five languages of the app)
+// ---------------------------------------------------------------------------
+enum Text { T_WAITING, T_CALLING, T_CONNECTED, T_PARTNER, T_HINT, T_HELP, T_UNKNOWN, T_NOBODY, T_TAG_ON, T_TAG_OFF, T_KEY, T_CHEATS_ON, T_CHEATS_OFF, T_COUNT };
+const char* const TEXTS[][T_COUNT] = {
+    // en
+    {"hosting on port %d - waiting for your partner", "calling %s:%d", "connected", "Partner",
+     "Enter: message your partner · /help · Esc: close",
+     "/tp go to your partner · /status · /tag name above the head · /clear · /wanted 0-5",
+     "unknown command: %s", "no partner connected", "name above the head: shown", "name above the head: hidden",
+     "F6: console", "the host lets you use the F4 menu", "F4 menu: the host has not allowed it"},
+    // fr
+    {"h\xC3\xB4te sur le port %d - en attente de ton partenaire", "appel de %s:%d", "connect\xC3\xA9", "Partenaire",
+     "Entrée : message au partenaire · /help · Échap : fermer",
+     "/tp rejoindre le partenaire · /status état · /tag nom au-dessus de la tête · /clear effacer · /wanted 0-5",
+     "commande inconnue : %s", "aucun partenaire connecté", "nom au-dessus de la tête : affiché",
+     "nom au-dessus de la tête : masqué", "F6 : console",
+     "l’hôte t’autorise le menu F4", "menu F4 : l’hôte ne te l’a pas autorisé"},
+    // es
+    {"anfitri\xC3\xB3n en el puerto %d - esperando a tu compa\xC3\xB1" "ero", "llamando a %s:%d", "conectado", "Compa\xC3\xB1" "ero",
+     "Intro: mensaje a tu compañero · /help · Esc: cerrar",
+     "/tp ir con tu compañero · /status estado · /tag nombre sobre la cabeza · /clear borrar · /wanted 0-5",
+     "comando desconocido: %s", "ningún compañero conectado", "nombre sobre la cabeza: visible",
+     "nombre sobre la cabeza: oculto", "F6: consola",
+     "el anfitrión te permite el menú F4", "menú F4: el anfitrión no lo ha permitido"},
+    // it
+    {"host sulla porta %d - in attesa del tuo compagno", "chiamata a %s:%d", "connesso", "Compagno",
+     "Invio: messaggio al compagno · /help · Esc: chiudi",
+     "/tp raggiungi il compagno · /status stato · /tag nome sopra la testa · /clear cancella · /wanted 0-5",
+     "comando sconosciuto: %s", "nessun compagno connesso", "nome sopra la testa: visibile",
+     "nome sopra la testa: nascosto", "F6: console",
+     "l’host ti consente il menu F4", "menu F4: l’host non lo ha consentito"},
+    // ru
+    {"\xD1\x85\xD0\xBE\xD1\x81\xD1\x82, \xD0\xBF\xD0\xBE\xD1\x80\xD1\x82 %d - \xD0\xBE\xD0\xB6\xD0\xB8\xD0\xB4\xD0\xB0\xD0\xBD\xD0\xB8\xD0\xB5 "
+     "\xD0\xBF\xD0\xB0\xD1\x80\xD1\x82\xD0\xBD\xD1\x91\xD1\x80\xD0\xB0",
+     "\xD0\xB2\xD1\x8B\xD0\xB7\xD0\xBE\xD0\xB2 %s:%d", "\xD0\xBF\xD0\xBE\xD0\xB4\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB5\xD0\xBD\xD0\xBE",
+     "\xD0\x9F\xD0\xB0\xD1\x80\xD1\x82\xD0\xBD\xD1\x91\xD1\x80",
+     "Enter: сообщение партнёру · /help · Esc: закрыть",
+     "/tp к партнёру · /status состояние · /tag имя над головой · /clear очистить · /wanted 0-5",
+     "неизвестная команда: %s", "партнёр не подключён", "имя над головой: показано", "имя над головой: скрыто",
+     "F6: консоль", "хост разрешил тебе меню F4", "меню F4: хост не разрешил"},
+};
+
+const char* tr(Text t) {
+    int i = S.language == "fr" ? 1 : S.language == "es" ? 2 : S.language == "it" ? 3 : S.language == "ru" ? 4 : 0;
+    return TEXTS[i][t];
+}
+
+// ---------------------------------------------------------------------------
+// Network (receiving on a thread of its own; sending from the script)
+// ---------------------------------------------------------------------------
+double nowMs() {
+    static LARGE_INTEGER f = [] { LARGE_INTEGER x; QueryPerformanceFrequency(&x); return x; }();
+    LARGE_INTEGER c;
+    QueryPerformanceCounter(&c);
+    return c.QuadPart * 1000.0 / f.QuadPart;
+}
+
+struct Snapshot {
+    double peerTime;  // the peer's clock (ms)
+    float x, y, z, heading;
+    uint8_t flags;
+    uint64_t vehicle;
+    float pitch, roll;
+};
+
+struct Peer {
+    uint32_t weapon = 0;  // their weapon in hand, 0 bare hands
+    int wanted = 0;
+    int hour = -1, minute = 0;  // their game clock, -1 until it comes
+    std::deque<ShotPacket> shots;  // for the fiber to fire
+    bool known = false;
+    sockaddr_in address{};
+    std::string name;
+    uint64_t model = 0;
+    uint32_t color = 0xFFFFFFFF;
+    double lastPacket = 0;  // local clock
+    double offset = 0;      // local clock - peer clock (the fastest packet's)
+    std::deque<Snapshot> poses;
+} g_peer;
+std::mutex g_peerLock;
+
+SOCKET g_sock = INVALID_SOCKET;
+std::atomic<bool> g_running{false};
+std::atomic<bool> g_threadDone{false};
+HANDLE g_thread = nullptr;
+sockaddr_in g_hostAddress{};  // when joining
+uint16_t g_seq = 0;
+const double PEER_TIMEOUT_MS = 5000;
+
+bool openNetwork() {
+    WSADATA w;
+    if (WSAStartup(MAKEWORD(2, 2), &w) != 0) return false;
+    g_sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (g_sock == INVALID_SOCKET) return false;
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    local.sin_port = htons((u_short)(S.host ? S.port : S.localPort));
+    if (bind(g_sock, (sockaddr*)&local, sizeof(local)) != 0) {
+        logf("port %d already in use (error %d)", ntohs(local.sin_port), WSAGetLastError());
+        return false;
+    }
+    DWORD timeout = 250;
+    setsockopt(g_sock, SOL_SOCKET, SO_RCVTIMEO, (const char*)&timeout, sizeof(timeout));
+    if (!S.host) {
+        addrinfo hint{}, *res = nullptr;
+        hint.ai_family = AF_INET;
+        hint.ai_socktype = SOCK_DGRAM;
+        char port[8];
+        snprintf(port, sizeof(port), "%d", S.port);
+        if (getaddrinfo(S.address.c_str(), port, &hint, &res) != 0 || !res) {
+            logf("host address not found: %s", S.address.c_str());
+            return false;
+        }
+        memcpy(&g_hostAddress, res->ai_addr, sizeof(g_hostAddress));
+        freeaddrinfo(res);
+    }
+    return true;
+}
+
+bool sameAddress(const sockaddr_in& a, const sockaddr_in& b) {
+    return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
+}
+
+void answerQuery(const sockaddr_in& to, uint16_t seq) {
+    InfoPacket info{};
+    strncpy(info.name, S.name.c_str(), NAME_MAX - 1);
+    info.maxPlayers = 2;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        info.players = (uint8_t)(g_peer.known && nowMs() - g_peer.lastPacket <= PEER_TIMEOUT_MS ? 2 : 1);
+    }
+    char buf[sizeof(PacketHeader) + sizeof(InfoPacket)];
+    PacketHeader h{PROTOCOL_MAGIC, PROTOCOL_VERSION, PACKET_INFO, seq};
+    memcpy(buf, &h, sizeof(h));
+    memcpy(buf + sizeof(h), &info, sizeof(info));
+    sendto(g_sock, buf, sizeof(buf), 0, (const sockaddr*)&to, sizeof(to));
+}
+
+std::atomic<bool> g_cheatsAllowed{false};  // guest: the host's word on ViceMenu, false until it comes
+DWORD WINAPI receiveThread(LPVOID) {
+    char buf[512];
+    while (g_running) {
+        sockaddr_in from{};
+        int len = sizeof(from);
+        int n = recvfrom(g_sock, buf, sizeof(buf), 0, (sockaddr*)&from, &len);
+        if (n < (int)sizeof(PacketHeader)) continue;
+        PacketHeader h;
+        memcpy(&h, buf, sizeof(h));
+        if (h.magic != PROTOCOL_MAGIC || h.version != PROTOCOL_VERSION) continue;
+        if (h.type == PACKET_QUERY) {  // the app's server list: only a host answers, and to anyone
+            if (S.host) answerQuery(from, h.seq);
+            continue;
+        }
+        if (!S.host && !sameAddress(from, g_hostAddress)) continue;  // a joiner only listens to its host
+        double t = nowMs();
+        std::lock_guard<std::mutex> l(g_peerLock);
+        bool samePeer = g_peer.known && sameAddress(from, g_peer.address);
+        bool free = !g_peer.known || t - g_peer.lastPacket > PEER_TIMEOUT_MS;
+        if (!samePeer) {
+            if (!free || h.type != PACKET_HELLO) continue;  // one seat for now
+            g_peer = Peer{};
+            g_peer.known = true;
+            g_peer.address = from;
+            g_peer.offset = 1e18;
+            char ip[32];
+            inet_ntop(AF_INET, &from.sin_addr, ip, sizeof(ip));
+            logf("partner arrived from %s:%d", ip, ntohs(from.sin_port));
+        }
+        g_peer.lastPacket = t;
+        if (h.type == PACKET_HELLO && n >= (int)(sizeof(PacketHeader) + sizeof(HelloPacket))) {
+            HelloPacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            p.name[NAME_MAX - 1] = 0;
+            if (g_peer.name != p.name || g_peer.model != p.model)
+                logf("partner is \"%s\", character 0x%016llX", p.name, (unsigned long long)p.model);
+            g_peer.name = p.name;
+            g_peer.model = p.model;
+            g_peer.color = p.color | 0xFF;  // never invisible
+        } else if (h.type == PACKET_POSE && n >= (int)(sizeof(PacketHeader) + sizeof(PosePacket))) {
+            PosePacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(p.heading) ||
+                !std::isfinite(p.pitch) || !std::isfinite(p.roll)) continue;
+            double d = t - p.timeMs;
+            if (d < g_peer.offset) g_peer.offset = d;
+            if (!g_peer.poses.empty() && p.timeMs <= g_peer.poses.back().peerTime) continue;  // old or duplicate
+            g_peer.poses.push_back({(double)p.timeMs, p.x, p.y, p.z, p.heading, p.flags, p.vehicle, p.pitch, p.roll});
+            while (g_peer.poses.size() > 64) g_peer.poses.pop_front();
+        } else if (h.type == PACKET_CHAT && n >= (int)(sizeof(PacketHeader) + sizeof(ChatPacket))) {
+            ChatPacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            p.text[CHAT_MAX - 1] = 0;
+            for (char* c = p.text; *c; ++c)
+                if ((unsigned char)*c < 0x20) *c = ' ';  // one line, whatever they sent
+            if (!p.text[0]) continue;
+            std::string said = (g_peer.name.empty() ? tr(T_PARTNER) : g_peer.name) + ": " + p.text;
+            consolePrint(said, g_peer.color);
+            showNotification(said.c_str());  // seen with the console closed too
+        } else if (h.type == PACKET_STATE && n >= (int)(sizeof(PacketHeader) + sizeof(StatePacket))) {
+            StatePacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            g_peer.weapon = p.weapon;
+            g_peer.wanted = p.wanted > 5 ? 5 : p.wanted;
+            if (p.hour < 24 && p.minute < 60) g_peer.hour = p.hour, g_peer.minute = p.minute;
+            bool allowed = (p.flags & STATE_CHEATS) != 0;
+            if (!S.host && allowed != g_cheatsAllowed) {
+                g_cheatsAllowed = allowed;
+                showNotification(tr(allowed ? T_CHEATS_ON : T_CHEATS_OFF));
+                logf("the host %s the F4 menu", allowed ? "allows" : "forbids");
+            }
+        } else if (h.type == PACKET_SHOT && n >= (int)(sizeof(PacketHeader) + sizeof(ShotPacket))) {
+            ShotPacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+            if (g_peer.shots.size() < 8) g_peer.shots.push_back(p);
+        } else if (h.type == PACKET_BYE) {
+            logf("partner left");
+            g_peer.lastPacket = 0;
+        }
+    }
+    g_threadDone = true;
+    return 0;
+}
+
+void send(const void* payload, size_t size, uint8_t type) {
+    sockaddr_in to;
+    if (S.host) {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        if (!g_peer.known) return;
+        to = g_peer.address;
+    } else {
+        to = g_hostAddress;
+    }
+    char buf[512];
+    PacketHeader h{PROTOCOL_MAGIC, PROTOCOL_VERSION, type, g_seq++};
+    memcpy(buf, &h, sizeof(h));
+    if (size) memcpy(buf + sizeof(h), payload, size);
+    sendto(g_sock, buf, (int)(sizeof(h) + size), 0, (sockaddr*)&to, sizeof(to));
+}
+
+// ---------------------------------------------------------------------------
+// The partner's pose at render time
+// ---------------------------------------------------------------------------
+float lerpAngle(float a, float b, float t) {
+    float d = std::fmod(b - a + 540.f, 360.f) - 180.f;
+    return a + d * t;
+}
+
+struct View {
+    bool present = false;  // a partner who talks
+    bool posed = false;    // and a position to show
+    std::string name;
+    uint64_t model = 0;
+    uint32_t color = 0xFFFFFFFF;
+    float x, y, z, heading, pitch = 0, roll = 0;
+    uint8_t flags = 0;
+    uint64_t vehicle = 0;
+    uint32_t weapon = 0;
+    int wanted = 0;
+};
+
+View partnerView() {
+    View v;
+    double t = nowMs();
+    std::lock_guard<std::mutex> l(g_peerLock);
+    if (!g_peer.known || t - g_peer.lastPacket > PEER_TIMEOUT_MS) return v;
+    v.present = true;
+    v.name = g_peer.name.empty() ? tr(T_PARTNER) : g_peer.name;
+    v.model = g_peer.model;
+    v.color = g_peer.color;
+    v.weapon = g_peer.weapon;
+    v.wanted = g_peer.wanted;
+    auto& q = g_peer.poses;
+    if (q.empty()) return v;
+    double target = t - g_peer.offset - S.delayMs;  // in the peer's clock
+    const Snapshot* a = nullptr;
+    const Snapshot* b = nullptr;
+    for (size_t i = 0; i + 1 < q.size(); ++i)
+        if (q[i].peerTime <= target && target <= q[i + 1].peerTime) { a = &q[i]; b = &q[i + 1]; }
+    if (a && b) {
+        float k = (float)((target - a->peerTime) / (b->peerTime - a->peerTime));
+        v.x = a->x + (b->x - a->x) * k;
+        v.y = a->y + (b->y - a->y) * k;
+        v.z = a->z + (b->z - a->z) * k;
+        v.heading = lerpAngle(a->heading, b->heading, k);
+        v.pitch = lerpAngle(a->pitch, b->pitch, k);
+        v.roll = lerpAngle(a->roll, b->roll, k);
+        v.flags = b->flags;
+        v.vehicle = b->vehicle;
+    } else if (target > q.back().peerTime && q.size() >= 2) {
+        // Late packet: carry the last movement on, 250 ms at most.
+        const Snapshot& p = q[q.size() - 2];
+        const Snapshot& d = q.back();
+        double dt = d.peerTime - p.peerTime;
+        float k = dt > 0 ? (float)(std::min(target - d.peerTime, 250.0) / dt) : 0.f;
+        v.x = d.x + (d.x - p.x) * k;
+        v.y = d.y + (d.y - p.y) * k;
+        v.z = d.z + (d.z - p.z) * k;
+        v.heading = d.heading;
+        v.pitch = d.pitch; v.roll = d.roll;
+        v.flags = d.flags;
+        v.vehicle = d.vehicle;
+    } else {
+        const Snapshot& d = target > q.back().peerTime ? q.back() : q.front();
+        v.x = d.x; v.y = d.y; v.z = d.z; v.heading = d.heading; v.flags = d.flags;
+        v.pitch = d.pitch; v.roll = d.roll; v.vehicle = d.vehicle;
+    }
+    v.posed = true;
+    return v;
+}
+
+// ---------------------------------------------------------------------------
+// The script (a ViceHook fiber on the game's script thread)
+// ---------------------------------------------------------------------------
+std::atomic<bool> g_teleportAsked{false};
+
+Ped g_body;
+uint64_t g_bodyModel = 0;
+bool g_bodyVisible = false;
+bool g_walking = false;
+double g_nextSpawnTry = 0;
+Vehicle g_car;
+uint64_t g_carModel = 0;
+bool g_seated = false;
+uint32_t g_bodyWeapon = 0;
+bool g_bodyHunted = false;  // in the player's relationship group, for the police  // what the body holds, as last asked
+double g_nextArmTry = 0;
+
+// The partner's weapon in the body's hands. Given the way the game's weapon cheats give one (ViceHook's giveWeapon),
+// then drawn; bare hands put it away.
+void arm(const View& v) {
+    if (!g_body.valid() || !g_bodyVisible || g_seated || v.weapon == g_bodyWeapon || nowMs() < g_nextArmTry) return;
+    if (v.weapon) {
+        if (!giveWeapon(g_body, v.weapon)) {
+            logf("the game refused the partner's weapon 0x%08X; retrying in 5 s", v.weapon);
+            g_nextArmTry = nowMs() + 5000;
+            return;
+        }
+        WEAPON::SET_CURRENT_PED_WEAPON(g_body, v.weapon, TRUE, 0, FALSE, FALSE, 0);
+        logf("partner holds weapon 0x%08X", v.weapon);
+    } else {
+        WEAPON::SET_CURRENT_PED_WEAPON(g_body, WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(g_body), TRUE, 0, FALSE, FALSE, 0);
+        logf("partner put their weapon away");
+    }
+    g_bodyWeapon = v.weapon;
+}
+
+// While both are wanted, this game's police go after the partner's character too: it joins the player's
+// relationship group, the one they hunt, and leaves it once the level is back to 0.
+// shortcut: the body is invincible, so police shots hurt no one; passing hits back to the real partner comes later
+void hunted(Ped me) {
+    if (!g_body.valid()) return;
+    bool want = PLAYER::GET_PLAYER_WANTED_LEVEL(me) > 0;
+    if (want == g_bodyHunted) return;
+    PED::SET_PED_RELATIONSHIP_GROUP_HASH(g_body, want ? PED::GET_PED_RELATIONSHIP_GROUP_HASH(me)
+                                                      : PED::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH(g_body));
+    g_bodyHunted = want;
+    logf(want ? "police hunt the partner's character too" : "police leave the partner's character");
+}
+
+// The partner's shots, fired from the body towards where theirs went: tracer, sound and impact, no damage.
+// shortcut: no damage, as the people they hit live in their world, not in ours; the same in both would need them synced
+void fireShots() {
+    std::deque<ShotPacket> shots;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        shots.swap(g_peer.shots);
+    }
+    if (!g_body.valid() || !g_bodyVisible) return;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
+    float h = ENTITY::GET_ENTITY_HEADING(g_body) * 3.14159265f / 180.f;
+    for (const ShotPacket& s : shots) {
+        Vector3 from = at, to;
+        from.x += -std::sin(h) * 0.6f; from.y += std::cos(h) * 0.6f; from.z += 0.45f;  // in front of the chest
+        to.x = s.x; to.y = s.y; to.z = s.z;
+        MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 0, TRUE, s.weapon, g_body, TRUE, -1.0f, FALSE);
+    }
+}
+double g_nextCarTry = 0;
+
+// The 64-bit model key (natives.h types GET_ENTITY_MODEL as 32-bit).
+uint64_t modelOf(Entity e) { return vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, e); }
+
+// DELETE_ENTITY takes the reference by address, as in GTA V. If the game keeps it anyway, it is hidden.
+void removeEntity(Entity& e) {
+    if (e.valid() && ENTITY::DOES_ENTITY_EXIST(e)) {
+        ENTITY::SET_ENTITY_AS_MISSION_ENTITY(e, TRUE, TRUE);
+        Entity copy = e;
+        ENTITY::DELETE_ENTITY(reinterpret_cast<Any>(&copy));
+        if (ENTITY::DOES_ENTITY_EXIST(e)) {
+            ENTITY::SET_ENTITY_VISIBLE(e, FALSE);
+            ENTITY::SET_ENTITY_COLLISION(e, FALSE, FALSE, FALSE);
+            ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED(reinterpret_cast<Any>(&copy));  // the game may clear it later
+            logf("the game kept an entity it was asked to delete: hidden instead");
+        }
+    }
+    e = Entity{};
+}
+
+void leaveCar() {
+    if (!g_car.valid()) return;
+    // Out of the seat first: hidden with the car, the body would stay in it, invisible, with its name floating.
+    // Moving a seated ped by SET_ENTITY_COORDS takes it out of the seat (the game has a KEEP_VEHICLE variant for that).
+    if (g_body.valid()) {
+        Vector3 at = ENTITY::GET_ENTITY_COORDS(g_car, FALSE);
+        at.z += 1.0f;
+        ENTITY::SET_ENTITY_COORDS(g_body, at, FALSE, FALSE, FALSE, FALSE, 0.0f);
+        if (PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE)) {
+            // Still seated: a fresh body on foot, follow() makes it at once.
+            logf("partner body stuck in the vehicle: making a new one");
+            removeEntity(g_body);
+            g_bodyVisible = g_walking = false;
+        }
+    }
+    removeEntity(g_car);  // shortcut: the car goes with the partner who leaves it; a parked car would need its own sync
+    g_seated = false;
+    logf("partner left their vehicle");
+}
+
+void hideBody() {
+    leaveCar();
+    if (!g_body.valid() || !g_bodyVisible) return;
+    ENTITY::SET_ENTITY_VISIBLE(g_body, FALSE);
+    ENTITY::SET_ENTITY_COLLISION(g_body, FALSE, FALSE, FALSE);
+    g_bodyVisible = false;
+    logf("partner body hidden");
+}
+
+void prepareBody(Ped p) {
+    ENTITY::SET_ENTITY_INVINCIBLE(p, TRUE);
+    PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
+    PED::SET_PED_CAN_RAGDOLL(p, FALSE);
+    PED::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT(p, FALSE);
+    // Frozen: left to the game's physics, the body fell a little between two frames and trembled where it stood.
+    // shortcut: a hot reload (Insert) leaves the previous body standing there until the game restarts; ViceHook
+    // tells a plugin nothing when it unloads it. Delete it there once it does.
+    ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
+}
+
+// In a vehicle: the same model, driven by the partner's poses, with the body at the wheel.
+void drive(const View& v, const Vector3& pos) {
+    if (g_car.valid() && (!ENTITY::DOES_ENTITY_EXIST(g_car) || g_carModel != v.vehicle)) leaveCar();
+    if (!g_car.valid()) {
+        if (nowMs() < g_nextCarTry) return;
+        Vehicle c;
+        if (!spawnVehicle(v.vehicle, pos, v.heading, &c)) {
+            logf("the game refused the partner's vehicle 0x%016llX; retrying in 5 s", (unsigned long long)v.vehicle);
+            g_nextCarTry = nowMs() + 5000;
+            return;
+        }
+        g_car = c;
+        g_carModel = v.vehicle;
+        ENTITY::SET_ENTITY_INVINCIBLE(c, TRUE);
+        logf("partner vehicle created (model 0x%016llX)", (unsigned long long)v.vehicle);
+    }
+    if (!g_seated) {
+        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
+        ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
+        PED::SET_PED_INTO_VEHICLE(g_body, g_car, -1);
+        ENTITY::FREEZE_ENTITY_POSITION(g_car, TRUE);  // placed each frame, like the body on foot
+        g_seated = true;
+    }
+    Vector3 rot;
+    rot.x = v.pitch; rot.y = v.roll; rot.z = v.heading;
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_car, pos, FALSE, FALSE, FALSE, -1.0f);
+    ENTITY::SET_ENTITY_ROTATION(g_car, rot, 2, TRUE);
+}
+
+void follow(const View& v) {
+    Vector3 pos;
+    pos.x = v.x; pos.y = v.y; pos.z = v.z;
+    if (!v.model) return;  // their HELLO says who they play: within a second
+    if (g_body.valid() && !ENTITY::DOES_ENTITY_EXIST(g_body)) {
+        logf("the game removed the partner body: making it again");
+        g_body = Ped{};
+        g_bodyVisible = false;
+    }
+    if (g_body.valid() && g_bodyModel != v.model) {
+        logf("partner changed character");
+        leaveCar();
+        removeEntity(g_body);
+        g_bodyVisible = g_walking = false;
+    }
+    if (!g_body.valid()) {
+        if (nowMs() < g_nextSpawnTry) return;
+        Ped p;
+        if (spawnPed(v.model, pos, v.heading, &p)) {
+            g_body = p;
+            g_bodyModel = v.model;
+            g_bodyVisible = g_walking = false;  // the game creates it invisible: the block below shows it
+            g_bodyWeapon = 0;
+            g_bodyHunted = false;
+            prepareBody(p);
+            logf("partner body created (model 0x%016llX)", (unsigned long long)v.model);
+        } else {
+            logf("the game refused to create the body (see ViceHook.log); retrying in 5 s");
+            g_nextSpawnTry = nowMs() + 5000;
+            return;
+        }
+    }
+    if (!g_bodyVisible) {
+        ENTITY::SET_ENTITY_VISIBLE(g_body, TRUE);
+        ENTITY::SET_ENTITY_COLLISION(g_body, TRUE, TRUE, TRUE);
+        g_bodyVisible = true;
+        logf("partner body shown");
+    }
+    if (v.vehicle) { drive(v, pos); return; }
+    if (g_car.valid()) {
+        leaveCar();
+        ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE);
+    }
+    // The partner's speed, from the poses shown (smoothed: 20 a second, each a little noisy).
+    static Vector3 prev;
+    static double prevT = 0, nextTask = 0;
+    static float vx = 0, vy = 0;
+    double t = nowMs();
+    if (prevT > 0 && t > prevT) {
+        float dt = (float)((t - prevT) / 1000.0), k = 0.2f;
+        vx += ((pos.x - prev.x) / dt - vx) * k;
+        vy += ((pos.y - prev.y) / dt - vy) * k;
+    }
+    prev = pos;
+    prevT = t;
+    float speed = std::sqrt(vx * vx + vy * vy);
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
+    float gap = std::sqrt((at.x - pos.x) * (at.x - pos.x) + (at.y - pos.y) * (at.y - pos.y));
+
+    // Moving: the game walks the body towards where the partner will be in a second, with its own animations.
+    // shortcut: TASK_GO_TO_COORD_ANY_MEANS's arguments are read as GTA V's (ped, coords, move blend 1 walk / 2 run /
+    // 3 sprint, no vehicle); nobody has documented them for GTA VI. If the body lags 2 m, it is put back in place.
+    if (speed > 0.6f && gap < 2.0f) {
+        if (!g_walking) { ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE); g_walking = true; nextTask = 0; }
+        if (t >= nextTask) {
+            Vector3 ahead;
+            ahead.x = pos.x + vx; ahead.y = pos.y + vy; ahead.z = pos.z;
+            TASK::TASK_GO_TO_COORD_ANY_MEANS(g_body, ahead, speed < 2.6f ? 1.0f : speed < 5.0f ? 2.0f : 3.0f, Entity{}, FALSE, 0, -1.0f);
+            nextTask = t + 250;
+        }
+        return;
+    }
+    // Still, or too far behind: put in place and frozen (left to physics, it trembles under SET_ENTITY_COORDS).
+    if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE); g_walking = false; }
+    // The pose is the body's centre: SET_ENTITY_COORDS takes it for the feet and the partner floats a metre up.
+    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_body, pos, FALSE, FALSE, FALSE, -1.0f);
+    ENTITY::SET_ENTITY_HEADING(g_body, v.heading);
+}
+
+// Window width over height, so the card keeps its shape on an ultrawide screen (16:9 until the game has focus).
+float aspect() {
+    static float a = 16.0f / 9.0f;
+    HWND w = GetForegroundWindow();
+    DWORD pid = 0;
+    RECT r;
+    if (w && GetWindowThreadProcessId(w, &pid) && pid == GetCurrentProcessId() && GetClientRect(w, &r) && r.bottom > 0)
+        a = (float)r.right / (float)r.bottom;
+    return a;
+}
+
+uint32_t fade(uint32_t rgba, float alpha) {
+    return (rgba & 0xFFFFFF00) | (uint32_t)((rgba & 0xFF) * (alpha < 0 ? 0 : alpha > 1 ? 1 : alpha));
+}
+
+// Is the partner's head seen from the camera? A ray from the camera to it, through walls, vehicles and peds (ours
+// included), but not through the partner or the car they sit in. Asked every 100 ms, the answer kept in between.
+// shortcut: GET_SHAPE_TEST_RESULT's out-parameters are read as GTA V's (BOOL*, Vector3*, Vector3*, Entity*);
+// if the game ever answers otherwise, the tag simply stays shown.
+bool tagVisible(const Vector3& head) {
+    static double next = 0;
+    static bool seen = true;
+    double t = nowMs();
+    if (t < next) return seen;
+    next = t + 100;
+    Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD();
+    int probe = vh::invoke<int>(0x5CE1AA79C886F927ull, cam, head, 1 | 2 | 4 | 8 | 16, g_seated ? g_car : g_body, 7);
+    alignas(16) uint8_t hit[16] = {}, end[32] = {}, normal[32] = {}, entity[32] = {};
+    uint32_t status = vh::invoke<uint32_t>(0xAEF704E212175383ull, probe, reinterpret_cast<Any>(hit), reinterpret_cast<Any>(end),
+                                           reinterpret_cast<Any>(normal), reinterpret_cast<Any>(entity), FALSE);
+    seen = status != 2 || hit[0] == 0;  // 2: done, as in GTA V
+    return seen;
+}
+
+// A box with rounded corners, from rectangles only: three bands per corner arc, none overlapping (a see-through
+// colour would show the seams). r is a height; k turns heights into widths.
+void box(float x, float y, float w, float h, float r, uint32_t c, float k) {
+    const int steps = 3;
+    drawRect(x, y + r, w, h - 2 * r, c);
+    for (int j = 0; j < steps; ++j) {
+        float band = r / steps, dy = r - (j + 0.5f) * band;
+        float in = r * k * (1 - std::sqrt(1 - (dy / r) * (dy / r)));
+        drawRect(x + in, y + j * band, w - 2 * in, band, c);
+        drawRect(x + in, y + h - (j + 1) * band, w - 2 * in, band, c);
+    }
+}
+
+uint32_t mix(uint32_t a, uint32_t b, float t) {
+    uint32_t c = 0;
+    for (int sh = 0; sh <= 24; sh += 8) {
+        int from = (a >> sh) & 0xFF, to = (b >> sh) & 0xFF;
+        c |= (uint32_t)(from + (to - from) * t) << sh;
+    }
+    return c;
+}
+
+// The in-game console: open state and the line being typed live on the script thread (fiber and key handler).
+bool g_consoleOpen = false;
+std::string g_input, g_lastSent;
+std::deque<std::string> g_typed;  // lines to run, from the key handler to the fiber
+double g_openedAt = 0;
+
+// Cuts a UTF-8 string to at most n bytes, never inside a character.
+std::string clip(const std::string& t, size_t n) {
+    if (t.size() <= n) return t;
+    while (n && ((unsigned char)t[n] & 0xC0) == 0x80) --n;
+    return t.substr(0, n) + "…";
+}
+
+void drawConsole(float k) {
+    if (!g_consoleOpen) return;
+    blockGameInput(VH_BLOCK_KEYBOARD);  // lapses each frame: the game gets its keys back once closed
+    double t = nowMs();
+    float in = (float)((t - g_openedAt) / 160.0);
+    if (in > 1) in = 1;
+    float x = 0.014f * k, y = 0.082f - (1 - in) * 0.012f, w = 0.58f * k, h = 0.335f, r = 0.008f;
+    box(x - 0.0012f * k, y - 0.0012f, w + 0.0024f * k, h + 0.0024f, r + 0.0012f, fade(0xFFFFFF0E, in), k);  // hairline edge
+    box(x, y, w, h, r, fade(0x0B0D12E8, in), k);
+    drawText("CONSOLE", x + 0.014f * k, y + 0.011f, 0.0115f, fade(C_ORANGE, in), 0);
+    drawText(tr(T_HINT), x + w - 0.014f * k, y + 0.0125f, 0.0095f, fade(C_GREY, in), 2);
+    drawRect(x + 0.014f * k, y + 0.031f, w - 0.028f * k, 0.0012f, fade(0xFFFFFF14, in));
+
+    // shortcut: the overlay cannot measure text, so long lines are cut at a byte count that fits this width
+    const int rows = 15;
+    const float lh = 0.0168f;
+    {
+        std::lock_guard<std::mutex> l(g_consoleLock);
+        size_t first = g_lines.size() > rows ? g_lines.size() - rows : 0;
+        for (size_t i = first; i < g_lines.size(); ++i)
+            drawText(clip(g_lines[i].text, 92).c_str(), x + 0.014f * k, y + 0.038f + (i - first) * lh, 0.0122f,
+                     fade(g_lines[i].color, in), 0);
+    }
+    float iy = y + h - 0.036f;
+    box(x + 0.010f * k, iy, w - 0.020f * k, 0.026f, 0.006f, fade(0xFFFFFF12, in), k);
+    std::string shown = "> " + g_input + (std::fmod(t, 1000.0) < 520 ? "|" : " ");
+    drawText(clip(shown, 92).c_str(), x + 0.018f * k, iy + 0.0065f, 0.013f, fade(C_WHITE, in), 0);
+}
+
+// The card in the top left corner: who you play with, how far, and whether the link is up.
+void draw(const View& v, const Vector3& me) {
+    static double born = nowMs(), linkedAt = -1e9, cardUntil = born + 12000;
+    static bool wasPresent = false;
+    static std::string lastNews;
+    double t = nowMs();
+    if (v.present && !wasPresent) linkedAt = t;
+    wasPresent = v.present;
+    // The card shows for a few seconds when something changes (and while the console is open), never all the time:
+    // anything drawn keeps ViceHook's overlay window over the game and repainted, which costs frames.
+    std::string news = std::to_string(v.present) + v.name + "/" + std::to_string(v.wanted);
+    if (news != lastNews) cardUntil = std::max(cardUntil, t + 6000), lastNews = news;
+
+    char status[160];
+    const char* title = status;
+    const char* detail = "";
+    char metres[24] = "";
+    if (!v.present) {
+        if (S.host) snprintf(status, sizeof(status), tr(T_WAITING), S.port);
+        else snprintf(status, sizeof(status), tr(T_CALLING), S.address.c_str(), S.port);
+        if (char* c = strstr(status, " - ")) { *c = 0; detail = c + 3; }  // "hosting on port N" / "waiting for…"
+    } else {
+        title = v.name.c_str();
+        detail = tr(T_CONNECTED);
+        if (v.posed) {
+            float dx = v.x - me.x, dy = v.y - me.y, dz = v.z - me.z;
+            snprintf(metres, sizeof(metres), "%.0f m", std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+    }
+
+    // Slides in and fades in, once, when the script starts.
+    float in = (float)((t - born) / 420.0);
+    if (in > 1) in = 1;
+    float ease = 1 - (1 - in) * (1 - in) * (1 - in);
+    float k = 1.0f / aspect();  // a height unit, as a width
+    float vis = g_consoleOpen ? 1.f : (float)((cardUntil - t) / 400.0);  // fades out in its last 0.4 s
+    ease *= vis > 1 ? 1 : vis < 0 ? 0 : vis;
+    if (ease > 0.01f) {
+    float w = 0.235f * k, h = 0.056f, r = 0.007f, x = 0.014f * k - (1 - ease) * 0.03f * k, y = 0.018f;
+    uint32_t tone = v.present ? C_GREEN : C_ORANGE;
+
+    box(x - 0.0012f * k, y - 0.0012f, w + 0.0024f * k, h + 0.0024f, r + 0.0012f, fade(0xFFFFFF0E, ease), k);  // hairline edge
+    box(x, y, w, h, r, fade(0x0B0D12E0, ease), k);
+
+    float dot = 0.0065f, cx = x + 0.013f * k, cy = y + 0.0125f;  // green: linked, orange: waiting
+    drawRect(cx - dot * k / 2, cy - dot / 2, dot * k, dot, fade(tone, ease));
+    drawText("LEONIDA", x + 0.022f * k, y + 0.0065f, 0.0105f, fade(C_WHITE, ease), 0);
+    drawText("ONLINE", x + 0.0745f * k, y + 0.0065f, 0.0105f, fade(C_ORANGE, ease), 0);
+    float pw = 0.036f * k;  // role pill
+    box(x + w - pw - 0.008f * k, y + 0.0055f, pw, 0.0135f, 0.0045f, fade(0xFFFFFF14, ease), k);
+    drawText(S.host ? "HOST" : "CLIENT", x + w - pw / 2 - 0.008f * k, y + 0.0075f, 0.0085f, fade(C_GREY, ease), 1);
+
+    drawText(title, x + 0.012f * k, y + 0.0235f, 0.0135f, fade(C_WHITE, ease), 0);
+    drawText(detail, x + 0.012f * k, y + 0.0385f, 0.0098f, fade(v.present ? C_GREEN : C_GREY, ease), 0);
+    if (metres[0]) drawText(metres, x + w - 0.010f * k, y + 0.0265f, 0.0155f, fade(C_WHITE, ease), 2);
+    if (v.present && v.wanted > 0) {  // their wanted level, as stars
+        std::string stars;
+        for (int i = 0; i < v.wanted; ++i) stars += "★";
+        drawText(stars.c_str(), x + w - 0.010f * k, y + 0.0405f, 0.0095f, fade(0xFFD23FFF, ease), 2);
+    }
+
+    // Bottom line: grey while waiting, orange to red once the partner is there. Still: nothing here moves on its own.
+    float track = w - 2 * r * k, tx = x + r * k, ty = y + h - 0.0022f;
+    if (v.present) {
+        for (int i = 0; i < 12; ++i)
+            drawRect(tx + track * i / 12, ty, track / 12 + 0.0004f, 0.0022f, fade(mix(C_ORANGE, C_RED, i / 11.f), ease));
+    } else {
+        drawRect(tx, ty, track, 0.0022f, fade(0xFFFFFF18, ease));
+    }
+    float flash = 1 - (float)((t - linkedAt) / 700.0);  // the card lights up when the partner arrives
+    if (flash > 0) box(x, y, w, h, r, fade(0x3DDC8460, flash), k);
+
+    // Under the card, for the first twelve seconds: the console's key.
+    float hint = 1 - (float)((t - born - 10000) / 2000.0);
+    if (hint > 0 && !g_consoleOpen) drawText(tr(T_KEY), x + 0.004f * k, y + h + 0.006f, 0.0095f, fade(C_GREY, hint > 1 ? ease : hint), 0);
+    }
+    if (S.nameTag && v.posed && g_bodyVisible) {
+        Vector3 head;
+        head.x = v.x; head.y = v.y; head.z = v.z + 0.88f;  // v is the body's centre, a metre above the ground
+        float sx = -1, sy = -1;
+        if (GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(head, reinterpret_cast<Any>(&sx), reinterpret_cast<Any>(&sy)) &&
+            sx >= 0 && sx <= 1 && sy >= 0 && sy <= 1 && tagVisible(head)) {
+            // Small and a little see-through: a label, not a sign.
+            const uint32_t tag = (v.color & 0xFFFFFF00) | 0xD0;
+            drawText(v.name.c_str(), sx + 0.0008f * k, sy - 0.0142f, 0.015f, 0x00000080, 1);
+            drawText(v.name.c_str(), sx, sy - 0.015f, 0.015f, tag, 1);  // the colour they chose
+            if (v.wanted > 0) {
+                std::string stars;
+                for (int i = 0; i < v.wanted; ++i) stars += "★";
+                drawText(stars.c_str(), sx, sy - 0.0005f, 0.011f, 0xFFD23FD0, 1);
+            }
+        }
+    }
+    drawConsole(k);  // last: above the name tag
+}
+
+void setWanted(Ped me, int level);
+
+void runLine(const std::string& line, const View& v) {
+    char out[192];
+    if (line[0] != '/') {  // a message
+        if (!v.present) { consolePrint(tr(T_NOBODY), C_RED); return; }
+        ChatPacket c{};
+        strncpy(c.text, line.c_str(), CHAT_MAX - 1);
+        send(&c, sizeof(c), PACKET_CHAT);
+        consolePrint(S.name + ": " + line, S.color);
+        return;
+    }
+    std::string cmd = line.substr(0, line.find(' '));
+    for (char& c : cmd) c = (char)tolower((unsigned char)c);
+    if (cmd == "/help") {
+        consolePrint(tr(T_HELP), C_WHITE);
+    } else if (cmd == "/tp") {
+        if (v.posed) g_teleportAsked = true;
+        else consolePrint(tr(T_NOBODY), C_RED);
+    } else if (cmd == "/tag") {
+        S.nameTag = !S.nameTag;
+        consolePrint(tr(S.nameTag ? T_TAG_ON : T_TAG_OFF), C_WHITE);
+    } else if (cmd == "/wanted" && (S.host || g_cheatsAllowed)) {  // a cheat: allowed like the F4 menu
+        int n = atoi(line.c_str() + cmd.size());
+        setWanted(PLAYER::PLAYER_PED_ID(), n < 0 ? 0 : n > 5 ? 5 : n);
+    } else if (cmd == "/clear") {
+        std::lock_guard<std::mutex> l(g_consoleLock);
+        g_lines.clear();
+    } else if (cmd == "/status") {
+        if (!v.present) { consolePrint(tr(T_NOBODY), C_WHITE); return; }
+        Vector3 me = ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE);
+        float dx = v.x - me.x, dy = v.y - me.y, dz = v.z - me.z;
+        snprintf(out, sizeof(out), "%s · %s · %.0f m · %s", v.name.c_str(), tr(T_CONNECTED), std::sqrt(dx * dx + dy * dy + dz * dz),
+                 S.host ? "HOST" : "CLIENT");
+        consolePrint(out, C_WHITE);
+    } else {
+        snprintf(out, sizeof(out), tr(T_UNKNOWN), cmd.c_str());
+        consolePrint(out, C_RED);
+    }
+}
+
+// The host's game is the referee of what both share. Wanted level: a crime by either puts both at its level, and
+// only the host's game lets it drop, so the guest cannot shake the police off alone. Clock: the guest takes the host's.
+int g_lastGuestWanted = 0, g_lastHostWanted = -1;
+bool g_clockTaken = false;
+
+void setWanted(Ped me, int level) {
+    PLAYER::CLEAR_PLAYER_WANTED_LEVEL(me);
+    if (level > 0) PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL(me, level);  // as ViceMenu sets it
+}
+
+void shareWorld(Ped me) {
+    int theirs, hour, minute;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        if (!g_peer.known || nowMs() - g_peer.lastPacket > PEER_TIMEOUT_MS) {
+            g_lastGuestWanted = 0, g_lastHostWanted = -1, g_clockTaken = false;
+            return;
+        }
+        theirs = g_peer.wanted, hour = g_peer.hour, minute = g_peer.minute;
+    }
+    int mine = PLAYER::GET_PLAYER_WANTED_LEVEL(me);
+    if (S.host) {
+        // Only a rise counts: the guest's level falls back to ours by itself, and that must not raise us again.
+        if (theirs > g_lastGuestWanted && theirs > mine) {
+            setWanted(me, theirs);
+            logf("partner's crime: wanted level %d for both", theirs);
+        }
+        g_lastGuestWanted = theirs;
+        return;
+    }
+    // Guest: the host's level wins when it changes, and whenever ours is lower (no escaping alone). Ours stays above
+    // it only while the host has not yet answered our own crime.
+    if (theirs != g_lastHostWanted || mine < theirs) {
+        if (mine != theirs) {
+            setWanted(me, theirs);
+            logf("wanted level %d, as in the host's game", theirs);
+        }
+        g_lastHostWanted = theirs;
+    }
+    if (hour >= 0) {
+        int gap = std::abs((CLOCK::GET_CLOCK_HOURS() * 60 + CLOCK::GET_CLOCK_MINUTES()) - (hour * 60 + minute));
+        if (std::min(gap, 1440 - gap) > 2) {  // a few minutes of drift between packets is no reason to jump
+            CLOCK::SET_CLOCK_TIME(hour, minute, 0, FALSE);
+            if (!g_clockTaken) logf("clock set to the host's: %02d:%02d", hour, minute);
+            g_clockTaken = true;
+        }
+    }
+}
+
+void scriptMain() {
+    logf("script started (ViceHook %06X, game %u)", getHookVersion(), getGameVersion());
+    double nextPose = 0, nextHello = 0, nextState = 0, nextShot = 0;
+    for (;;) {
+        double t = nowMs();
+        Ped me = PLAYER::PLAYER_PED_ID();
+        Vector3 p = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+        if (g_sock != INVALID_SOCKET) {
+            if (t >= nextHello) {
+                HelloPacket h{};
+                strncpy(h.name, S.name.c_str(), NAME_MAX - 1);
+                h.model = S.model;
+                h.color = S.color;
+                send(&h, sizeof(h), PACKET_HELLO);
+                nextHello = t + 1000;
+            }
+            uint32_t held = 0;
+            {
+                alignas(8) uint64_t w = 0;
+                if (WEAPON::GET_CURRENT_PED_WEAPON(me, reinterpret_cast<Any>(&w), 0, FALSE)) held = (uint32_t)w;
+                if (held == WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(me)) held = 0;
+            }
+            if (t >= nextState) {
+                shareWorld(me);
+                StatePacket st{};
+                st.weapon = held;
+                if (S.host && S.guestCheats) st.flags |= STATE_CHEATS;
+                st.hour = (uint8_t)CLOCK::GET_CLOCK_HOURS();
+                st.minute = (uint8_t)CLOCK::GET_CLOCK_MINUTES();
+                int wanted = PLAYER::GET_PLAYER_WANTED_LEVEL(me);
+                st.wanted = (uint8_t)(wanted < 0 ? 0 : wanted > 5 ? 5 : wanted);
+                send(&st, sizeof(st), PACKET_STATE);
+                nextState = t + 250;
+            }
+            if (held && t >= nextShot && PED::IS_PED_SHOOTING(me)) {
+                // Where it went: along the camera. shortcut: 80 m along the camera, not the point the bullet hit
+                Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD(), r = CAM::GET_GAMEPLAY_CAM_ROT(2);
+                float pitch = r.x * 3.14159265f / 180.f, yaw = r.z * 3.14159265f / 180.f;
+                ShotPacket sh{};
+                sh.weapon = held;
+                sh.x = cam.x - std::sin(yaw) * std::cos(pitch) * 80.f;
+                sh.y = cam.y + std::cos(yaw) * std::cos(pitch) * 80.f;
+                sh.z = cam.z + std::sin(pitch) * 80.f;
+                send(&sh, sizeof(sh), PACKET_SHOT);
+                nextShot = t + 60;
+            }
+            if (t >= nextPose) {
+                PosePacket ps{};
+                ps.timeMs = (uint32_t)t;
+                ps.x = p.x; ps.y = p.y; ps.z = p.z;
+                ps.heading = ENTITY::GET_ENTITY_HEADING(me);
+                Vehicle car = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
+                if (car.valid()) {  // the vehicle's pose: the partner's copy of it carries the body
+                    // shortcut: a passenger sends the car too, so the partner sees a second copy; seats come later
+                    Vector3 c = ENTITY::GET_ENTITY_COORDS(car, FALSE), r = ENTITY::GET_ENTITY_ROTATION(car, 2);
+                    ps.x = c.x; ps.y = c.y; ps.z = c.z;
+                    ps.heading = ENTITY::GET_ENTITY_HEADING(car);
+                    ps.pitch = r.x; ps.roll = r.y;
+                    ps.vehicle = modelOf(car);
+                    ps.flags = POSE_IN_VEHICLE;
+                }
+                send(&ps, sizeof(ps), PACKET_POSE);
+                nextPose = t + 50;  // 20 times a second
+            }
+        }
+        View v = partnerView();
+        if (v.posed) { follow(v); arm(v); hunted(me); }
+        else hideBody();
+        fireShots();
+        if (g_teleportAsked.exchange(false) && v.posed) {
+            Vector3 to;
+            to.x = v.x + 1.5f; to.y = v.y; to.z = v.z;
+            ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, to, FALSE, FALSE, FALSE, -1.0f);
+            logf("teleported next to the partner");
+        }
+        while (!g_typed.empty()) {
+            std::string line = g_typed.front();
+            g_typed.pop_front();
+            runLine(line, v);
+        }
+        draw(v, p);
+        WAIT(0);
+    }
+}
+
+// Typing in the console: Enter runs the line, Esc closes, Up brings the last line back.
+// Modifiers as the key handler saw them: while the console blocks the keyboard, ViceHook makes GetAsyncKeyState
+// answer "up" to plugins too, and Shift never seemed held (no / and no digits on an AZERTY keyboard).
+BYTE g_mods[256];
+
+void consoleKey(DWORD key) {
+    switch (key) {
+        case VK_RETURN:
+            if (!g_input.empty()) { g_typed.push_back(g_input); g_lastSent = g_input; }
+            g_input.clear();
+            return;
+        case VK_ESCAPE: g_consoleOpen = false; return;
+        case VK_UP: g_input = g_lastSent; return;
+        case VK_BACK:
+            while (!g_input.empty() && ((unsigned char)g_input.back() & 0xC0) == 0x80) g_input.pop_back();
+            if (!g_input.empty()) g_input.pop_back();
+            return;
+    }
+    BYTE state[256] = {};
+    for (int k : {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LSHIFT, VK_RSHIFT, VK_LCONTROL, VK_RCONTROL, VK_LMENU, VK_RMENU}) state[k] = g_mods[k];
+    state[VK_SHIFT] |= state[VK_LSHIFT] | state[VK_RSHIFT];
+    state[VK_CONTROL] |= state[VK_LCONTROL] | state[VK_RCONTROL];
+    state[VK_MENU] |= state[VK_LMENU] | state[VK_RMENU];
+    if (GetKeyState(VK_CAPITAL) & 1) state[VK_CAPITAL] |= 1;
+    wchar_t w[8];
+    int n = ToUnicode(key, MapVirtualKeyW(key, MAPVK_VK_TO_VSC), state, w, 8, 4);  // 4: keep dead-key state alone
+    if (n <= 0) return;
+    char b[32];
+    int m = WideCharToMultiByte(CP_UTF8, 0, w, n, b, sizeof(b), nullptr, nullptr);
+    if (m <= 0 || (unsigned char)b[0] < 0x20 || g_input.size() + m >= CHAT_MAX) return;
+    g_input.append(b, m);
+}
+
+// F6: the console (larp keeps F7 for its first-person view). Ctrl + F8: go to your partner.
+void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) {
+    switch (key) {
+        case VK_SHIFT: case VK_LSHIFT: case VK_RSHIFT: case VK_CONTROL: case VK_LCONTROL: case VK_RCONTROL:
+        case VK_MENU: case VK_LMENU: case VK_RMENU: g_mods[key] = isUpNow ? 0 : 0x80; return;
+    }
+    if (isUpNow) return;
+    if (key == VK_F6) {
+        if (!wasDownBefore) { g_consoleOpen = !g_consoleOpen; g_openedAt = nowMs(); }
+        return;
+    }
+    if (g_consoleOpen) { consoleKey(key); return; }
+    if (key == VK_F8 && GetAsyncKeyState(VK_CONTROL) < 0) g_teleportAsked = true;
+    // shortcut: watches F4 only, not a key rebound in ViceMenu.ini or the pad's RB + right
+    if (key == VK_F4 && !wasDownBefore && !S.host && !g_cheatsAllowed) showNotification(tr(T_CHEATS_OFF));
+}
+
+}  // namespace
+
+// Asked by ViceMenu (our patch in external/vicehook/menu/menu.cpp) before it opens: the host always may, the guest
+// when the host allowed it. shortcut: a courtesy lock, as each player runs their own game; removing the .asi undoes it
+extern "C" __declspec(dllexport) BOOL leonidaAllowsCheats() { return S.host || g_cheatsAllowed; }
+
+BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) {
+        g_module = module;
+        loadSettings();
+        if (openNetwork()) {
+            g_running = true;
+            // CreateThread, not std::thread: the CRT pins the DLL for as long as its thread runs, so a hot reload
+            // never unloaded the old copy and the new one found the port taken.
+            g_thread = CreateThread(nullptr, 0, receiveThread, nullptr, 0, nullptr);
+        } else {
+            logf("network closed: LeonidaOnline will talk to nobody");
+        }
+        scriptRegister(module, scriptMain);
+        keyboardHandlerRegister(onKey);
+    } else if (reason == DLL_PROCESS_DETACH) {
+        keyboardHandlerUnregister(onKey);
+        scriptUnregister(module);
+        if (g_sock != INVALID_SOCKET) {
+            send(nullptr, 0, PACKET_BYE);
+            g_running = false;
+            closesocket(g_sock);
+            // No join under the loader lock: wait until the thread has left its loop.
+            for (int i = 0; i < 100 && !g_threadDone; ++i) Sleep(10);
+            Sleep(20);
+            if (g_thread) CloseHandle(g_thread);
+            g_sock = INVALID_SOCKET;
+        }
+    }
+    return TRUE;
+}

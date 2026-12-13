@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Solana</title>
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<!-- The backdrop: a sunset of our own; on the home page the trailer plays over it, streamed from YouTube. -->
+<div class="scene" aria-hidden="true">
+  <div class="sky"></div>
+  <div id="trailer"></div>
+  <div class="veil"></div>
+</div>
+
+<div id="app">
+  <header class="top">
+    <div class="brand" title="Solana"><img src="img/logo.png" alt="Solana"></div>
+    <nav id="nav"></nav>
+    <div class="top-right">
+      <span id="gamepill" class="pill"></span>
+      <button id="account" class="account" data-act="go" data-page="account"></button>
+    </div>
+  </header>
+  <!-- After the header: a no-drag area only cuts into the drag areas that come before it in the page. -->
+  <div class="winbtns">
+    <button data-act="win" data-do="minimize" aria-label="Minimize"><svg viewBox="0 0 12 12"><path d="M1.500 6.500h9"/></svg></button>
+    <button data-act="win" data-do="maximize" aria-label="Maximize"><svg class="max" viewBox="0 0 12 12"><rect x="1.500" y="1.500" width="9" height="9" rx="1"/></svg><svg class="restore" viewBox="0 0 12 12"><rect x="1.500" y="3.500" width="7" height="7" rx="1"/><path d="M3.500 3.500v-2h7v7h-2"/></svg></button>
+    <button data-act="win" data-do="close" class="close" aria-label="Close"><svg viewBox="0 0 12 12"><path d="M2 2l8 8M10 2l-8 8"/></svg></button>
+  </div>
+  <div id="pages"></div>
+</div>
+<div id="taskbar" hidden><div class="task-text"><b id="task-title"></b><span id="task-detail"></span></div><div class="track"><i id="task-fill"></i></div></div>
+<div id="toasts"></div>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,381 @@
+using System.Diagnostics;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+
+namespace Solana;
+
+// The account, the friends and multiplayer: what the page asks of Solana's server and of the multiplayer mod.
+sealed partial class Bridge
+{
+    JsonNode? _me;        // the signed-in user, as the server describes them
+    JsonNode? _social;    // friends and requests: the last answer to "presence"
+    JsonNode? _home;      // what the home page shows (trailer, news), what the server offers (Discord)
+    DateTime _homeAt;
+    string _discordPoll = "";
+    bool _session;        // the game running was started for multiplayer
+    bool _hosting;        // ...to host
+    bool _published;      // a hosted game is listed on the server
+    Internet.Result? _internet;
+    FakePlayer? _fake;
+    System.Threading.Timer? _beat;
+
+    string Token => Api.Unprotect(_s.Session);
+
+    bool Social(string action, JsonObject m, out object? result)
+    {
+        result = null;
+        string Text(string key) => m[key]?.GetValue<string>() ?? "";
+        switch (action)
+        {
+            // ---- what the server says, asked once at start and again now and then
+            case "openRepo":
+                Process.Start(new ProcessStartInfo($"https://github.com/{Ports.DefById(Text("id")).Repo}/releases") { UseShellExecute = true })?.Dispose();
+                return true;
+            case "home":
+                if (_home == null || DateTime.UtcNow - _homeAt > TimeSpan.FromMinutes(10))
+                {
+                    try { var home = Api.Call("home"); lock (_lock) { _home = home; _homeAt = DateTime.UtcNow; } }
+                    catch (AppError) { }
+                    if (_me == null && Token.Length > 0) Signed(() => Api.Call("me", null, Token), keepToken: true);
+                    _beat ??= new System.Threading.Timer(_ => Beat(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
+                }
+                break;
+
+            // ---- the account
+            case "accRegister":
+                Signed(() => Api.Call("register", new JsonObject { ["name"] = Text("name"), ["email"] = Text("email"), ["password"] = Text("password"), ["device"] = Environment.MachineName, ["version"] = Version }));
+                break;
+            case "accLogin":
+                Signed(() => Api.Call("login", new JsonObject { ["login"] = Text("login"), ["password"] = Text("password"), ["device"] = Environment.MachineName, ["version"] = Version }));
+                break;
+            case "accDiscord":
+                var start = Api.Call("discordStart", new JsonObject { ["device"] = Environment.MachineName, ["version"] = Version });
+                string url = start["url"]?.GetValue<string>() ?? "";
+                if (!url.StartsWith("https://discord.com/")) throw new AppError("api_server");
+                lock (_lock) _discordPoll = start["poll"]?.GetValue<string>() ?? "";
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true })?.Dispose();
+                break;
+            case "accDiscordPoll":
+                string poll;
+                lock (_lock) poll = _discordPoll;
+                if (poll.Length == 0) break;
+                try
+                {
+                    var polled = Api.Call("discordPoll", new JsonObject { ["poll"] = poll });
+                    if (polled["pending"]?.GetValue<bool>() != true) { lock (_lock) _discordPoll = ""; Signed(() => polled); }
+                }
+                catch (AppError e) when (e.Code != "offline") { lock (_lock) _discordPoll = ""; throw; }
+                break;
+            case "accDiscordCancel":
+                lock (_lock) _discordPoll = "";
+                break;
+            case "accForgot":
+                Api.Call("forgot", new JsonObject { ["email"] = Text("email") });
+                break;
+            case "accRename":
+                var renamed = Api.Call("rename", new JsonObject { ["name"] = Text("name") }, Token);
+                lock (_lock) _me = renamed["user"]?.DeepClone() ?? _me;
+                break;
+            case "accLogout":
+                try { Api.Call("logout", null, Token); } catch (AppError) { }
+                SignOut();
+                break;
+            case "accDelete":
+                Api.Call("deleteAccount", new JsonObject { ["password"] = Text("password") }, Token);
+                SignOut();
+                break;
+
+            // ---- friends
+            case "friendAdd": Friends(Api.Call("friendAdd", new JsonObject { ["name"] = Text("name") }, Token)); break;
+            case "friendAccept": Friends(Api.Call("friendAccept", new JsonObject { ["id"] = m["id"]?.GetValue<int>() ?? 0 }, Token)); break;
+            case "friendRemove": Friends(Api.Call("friendRemove", new JsonObject { ["id"] = m["id"]?.GetValue<int>() ?? 0 }, Token)); break;
+            case "beat": Beat(); break;
+
+            // ---- multiplayer
+            case "servers":
+                result = Servers(Text("tab") is { Length: > 0 } tab ? tab : "friends");
+                return true;
+            case "internet":
+                int port;
+                bool open;
+                lock (_lock) { port = _s.Online.Port; open = _internet == null; }
+                var opened = open ? Internet.Open(port) : null;
+                if (!open) Internet.Close(port);
+                lock (_lock) _internet = opened;
+                break;
+            case "onlineSave": lock (_lock) { ApplyOnline(m); _s.Save(); } break;
+            case "host":
+                lock (_lock) { ApplyOnline(m); _s.Online.Host = true; OnlinePlay(); }
+                Beat();
+                break;
+            case "connect":
+                lock (_lock)
+                {
+                    ApplyOnline(m);
+                    var (address, joinPort) = ParseAddress(Text("address"), m["port"]?.GetValue<int>() ?? 27350);
+                    _s.Online.Host = false;
+                    _s.Online.Address = address;
+                    _s.Online.JoinPort = joinPort;
+                    Remember(address, joinPort, Text("name"));
+                    OnlinePlay();
+                }
+                Beat();
+                break;
+            case "favorite":
+                lock (_lock)
+                {
+                    var (fa, fp) = ParseAddress(Text("address"), m["port"]?.GetValue<int>() ?? 27350);
+                    if (_s.Online.Favorites.RemoveAll(f => f.Is(fa, fp)) == 0)
+                        _s.Online.Favorites.Add(new SavedServer { Address = fa, Port = fp, Name = Text("name"), Last = DateTime.UtcNow });
+                    _s.Save();
+                }
+                break;
+            case "forget":
+                lock (_lock) { _s.Online.History.RemoveAll(h => h.Is(Text("address"), m["port"]?.GetValue<int>() ?? 0)); _s.Save(); }
+                break;
+            case "onlineRemove":
+                lock (_lock)
+                {
+                    if (Running()) throw new AppError("game_running");
+                    OnlineMod.Uninstall(RequirePort());
+                }
+                break;
+            case "fake":  // a pretend partner on this PC, for trials
+                lock (_lock)
+                {
+                    if (_fake != null) { _fake.Dispose(); _fake = null; }
+                    else _fake = new FakePlayer("127.0.0.1", _s.Online.Port);
+                }
+                break;
+            default:
+                return false;
+        }
+        lock (_lock) result = State();
+        return true;
+    }
+
+    // ---------------------------------------------------------------- account
+
+    // Keeps what a sign-in answered: the session and the user. A refused session is forgotten.
+    void Signed(Func<JsonObject> ask, bool keepToken = false)
+    {
+        try
+        {
+            var answer = ask();
+            lock (_lock)
+            {
+                if (!keepToken) _s.Session = Api.Protect(answer["token"]?.GetValue<string>() ?? "");
+                _me = answer["user"]?.DeepClone();
+                _s.Save();
+            }
+            Log($"signed in: {_me?["name"]}");
+            Beat();
+        }
+        catch (AppError e) when (keepToken && e.Code == "api_auth") { SignOut(); }
+        catch (AppError e) when (keepToken && e.Code == "offline") { }
+    }
+
+    void SignOut()
+    {
+        lock (_lock) { _s.Session = ""; _me = null; _social = null; _published = false; _s.Save(); }
+    }
+
+    void Friends(JsonObject answer)
+    {
+        lock (_lock) _social = answer.DeepClone();
+    }
+
+    // Every 30 s while signed in: tells the server what this player is doing, takes the friends' news, and lists
+    // (or unlists) the game hosted here.
+    void Beat()
+    {
+        string token = Token;
+        if (token.Length == 0) return;
+        try
+        {
+            bool running = Running();
+            PortInfo? port;
+            bool hosting;
+            OnlineSettings online;
+            Internet.Result? internet;
+            List<PortInfo> ports;
+            lock (_lock) { port = Selected(); ports = _ports.ToList(); hosting = running && _session && _hosting; online = _s.Online; internet = _internet; }
+            // What the friends read: the port really running (started here or not), else the one in use.
+            if (running) port = Ports.RunningPort(ports) ?? port;
+            string state = hosting ? "hosting" : running ? "playing" : "online";
+            var answer = Api.Call("presence", new JsonObject { ["state"] = state, ["detail"] = running && port != null ? $"{port.Kind} {port.Version}".Trim() : "" }, token);
+            lock (_lock) _social = answer.DeepClone();
+            // A hosted game is listed with the address others can reach: the public one once the port is open, else a
+            // game VPN's. A plain local address would be of no use to a friend elsewhere.
+            string? address = internet?.PublicAddress is { Length: > 0 } pub ? pub : VpnAddress();
+            if (hosting && online.Visibility != "private" && address != null && port != null)
+            {
+                Api.Call("serverPublish", new JsonObject
+                {
+                    ["name"] = (_me?["name"]?.GetValue<string>() ?? online.Name), ["address"] = $"{address}:{online.Port}", ["port_kind"] = port.Kind,
+                    ["players"] = 1, ["max_players"] = 2, ["visibility"] = online.Visibility, ["build"] = "1.0.2.1", ["mod_version"] = Version,
+                }, token);
+                _published = true;
+            }
+            else if (_published) { _published = false; Api.Call("serverClose", null, token); }
+        }
+        catch (AppError e) when (e.Code == "api_auth") { SignOut(); }
+        catch (AppError) { }
+    }
+
+    object AccountState() => new
+    {
+        user = _me, friends = _social?["friends"], incoming = _social?["incoming"], outgoing = _social?["outgoing"],
+        discord = _home?["discord"]?.GetValue<bool>() ?? false, discordPending = _discordPoll.Length > 0, reachable = _home != null,
+    };
+
+    // ---------------------------------------------------------------- multiplayer
+
+    // Puts the mod and its settings into the port and starts the game. With the game already running only the
+    // settings are written: the mod takes them at its next reload (Insert, in game).
+    void OnlinePlay()
+    {
+        var port = RequirePort();
+        if (!port.Def.Online) throw new AppError("online_unsupported", port.Kind);
+        string name = _me?["name"]?.GetValue<string>() ?? _s.Online.Name;
+        _s.For(port.Folder).Mods = true;
+        _s.Save();
+        _session = true;
+        _hosting = _s.Online.Host;
+        if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, _s.Language); return; }
+        OnlineMod.Install(port, _s.Online, name, _s.Language);
+        Play();
+    }
+
+    void ApplyOnline(JsonObject m)
+    {
+        if (m["settings"] is not JsonObject r) return;
+        var o = _s.Online;
+        string name = (r["name"]?.GetValue<string>() ?? o.Name).Trim();
+        o.Name = name.Length == 0 ? "Player" : name.Length > 31 ? name[..31] : name;
+        o.Port = Math.Clamp(r["port"]?.GetValue<int>() ?? o.Port, 1024, 65535);
+        o.Character = Hex(r["character"]?.GetValue<string>()) ?? o.Character;
+        o.Color = Hex(r["color"]?.GetValue<string>()) ?? o.Color;
+        o.ViceMenu = r["viceMenu"]?.GetValue<bool>() ?? o.ViceMenu;
+        o.GuestCheats = r["guestCheats"]?.GetValue<bool>() ?? o.GuestCheats;
+        if (r["visibility"]?.GetValue<string>() is "friends" or "public" or "private") o.Visibility = r["visibility"]!.GetValue<string>();
+    }
+
+    // The page sends model keys and colours as hex: anything else stays out of the .ini.
+    static string? Hex(string? v) => v != null && (v == "0" || Regex.IsMatch(v, "^0x[0-9A-Fa-f]{1,16}$")) ? v : null;
+
+    // "host", "host:port" or an IPv4 address with or without a port.
+    static (string address, int port) ParseAddress(string text, int defaultPort)
+    {
+        text = text.Trim();
+        int port = defaultPort;
+        int colon = text.LastIndexOf(':');
+        if (colon > 0 && int.TryParse(text[(colon + 1)..], out int p)) { port = p; text = text[..colon]; }
+        if (text.Length == 0 || text.Any(char.IsWhiteSpace) || Uri.CheckHostName(text) == UriHostNameType.Unknown) throw new AppError("bad_address");
+        if (port < 1 || port > 65535) throw new AppError("bad_address");
+        return (text, port);
+    }
+
+    void Remember(string address, int port, string name)
+    {
+        var history = _s.Online.History;
+        var old = history.FirstOrDefault(h => h.Is(address, port));
+        history.RemoveAll(h => h.Is(address, port));
+        history.Insert(0, new SavedServer { Address = address, Port = port, Name = name.Length > 0 ? name : old?.Name ?? "", Last = DateTime.UtcNow });
+        if (history.Count > 30) history.RemoveRange(30, history.Count - 30);
+    }
+
+    // friends, public: the games listed on Solana's server. lan, favorites, history: asked directly, game by game.
+    object Servers(string tab)
+    {
+        if (tab is "friends" or "public")
+        {
+            string token = Token;
+            if (token.Length == 0) return new { tab, signedIn = false, rows = Array.Empty<object>() };
+            var listed = Api.Call("servers", null, token)["servers"] as JsonArray ?? new JsonArray();
+            var rows = new List<object>();
+            foreach (var s in listed)
+            {
+                bool friend = s?["friend"]?.GetValue<bool>() ?? false;
+                if (tab == "friends" && !friend) continue;
+                (string address, int port) at;
+                try { at = ParseAddress(s?["address"]?.GetValue<string>() ?? "", 27350); } catch (AppError) { continue; }
+                rows.Add(new
+                {
+                    address = at.address, port = at.port, name = s?["name"]?.GetValue<string>() ?? "", host = s?["host"], kind = s?["port_kind"]?.GetValue<string>() ?? "",
+                    players = s?["players"]?.GetValue<int>() ?? 0, max = s?["max_players"]?.GetValue<int>() ?? 0, online = true, friend, ping = (int?)null, favorite = false,
+                });
+            }
+            return new { tab, signedIn = true, rows };
+        }
+        List<SavedServer> saved;
+        int hosted;
+        lock (_lock)
+        {
+            saved = (tab == "favorites" ? _s.Online.Favorites : tab == "history" ? _s.Online.History : new List<SavedServer>()).ToList();
+            hosted = _s.Online.Port;
+        }
+        var found = tab == "lan"
+            ? ServerBrowser.Query(Array.Empty<(string, int)>(), new[] { hosted, 27350 })
+            : ServerBrowser.Query(saved.Select(s => (s.Address, s.Port)).ToList(), null);
+        lock (_lock)
+        {
+            // What a saved server answered is worth keeping: its name shows even when it is offline.
+            foreach (var r in found.Where(r => r.Online))
+                foreach (var s in _s.Online.Favorites.Concat(_s.Online.History).Where(s => s.Is(r.Address, r.Port))) s.Name = r.Name;
+            return new
+            {
+                tab, signedIn = true,
+                rows = found.Select(r => (object)new
+                {
+                    address = r.Address, port = r.Port,
+                    name = r.Online ? r.Name : saved.FirstOrDefault(s => s.Is(r.Address, r.Port))?.Name ?? "",
+                    host = (JsonNode?)null, kind = "", players = r.Players, max = r.MaxPlayers, online = r.Online, friend = false, ping = (int?)r.Ping,
+                    favorite = _s.Online.Favorites.Any(f => f.Is(r.Address, r.Port)),
+                }).ToList(),
+            };
+        }
+    }
+
+    object OnlineState(PortInfo? port)
+    {
+        var o = _s.Online;
+        return new
+        {
+            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, visibility = o.Visibility },
+            session = new { active = _session && Running(), host = o.Host, address = o.Address, port = o.Host ? o.Port : o.JoinPort },
+            supported = port?.Def.Online ?? false, installed = port != null && OnlineMod.Installed(port),
+            addresses = LocalAddresses().Select(a => new { a.address, a.network }).ToArray(), listed = _published,
+            internet = _internet == null ? null : new { address = _internet.PublicAddress, mapped = _internet.Mapped },
+            fake = _fake == null ? null : new { poses = _fake.PosesReceived, host = _fake.HostName },
+        };
+    }
+
+    static string? VpnAddress() => LocalAddresses().FirstOrDefault(a => a.network != "lan").address;
+
+    // The addresses a partner can use: each with the kind of network it belongs to.
+    static IEnumerable<(string address, string network)> LocalAddresses() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses
+                .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
+                .Select(a => (address: a.Address.ToString(), network:
+                    n.Description.Contains("Radmin", StringComparison.OrdinalIgnoreCase) ? "Radmin VPN"
+                    : n.Description.Contains("ZeroTier", StringComparison.OrdinalIgnoreCase) ? "ZeroTier"
+                    : n.Description.Contains("Tailscale", StringComparison.OrdinalIgnoreCase) ? "Tailscale"
+                    : n.Description.Contains("Hamachi", StringComparison.OrdinalIgnoreCase) ? "Hamachi"
+                    : n.Description.Contains("VMware", StringComparison.OrdinalIgnoreCase) || n.Description.Contains("Virtual", StringComparison.OrdinalIgnoreCase)
+                      || n.Description.Contains("Hyper-V", StringComparison.OrdinalIgnoreCase) || n.Description.Contains("WSL", StringComparison.OrdinalIgnoreCase) ? "virtual"
+                    : "lan")))
+            .Where(a => a.network != "virtual")
+            .DistinctBy(a => a.address);
+
+    public void CloseSocial()
+    {
+        _beat?.Dispose();
+        _fake?.Dispose();
+        // The server forgets a silent player after 90 s by itself: nothing to say on the way out.
+    }
+}
