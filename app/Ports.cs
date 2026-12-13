@@ -33,14 +33,17 @@ static class Ports
     static readonly string[] LarpCores = { @"bin\larp.exe", "larp.exe" };
 
     // In the order a folder is recognised: the most specific first (a fork of larp also has bin\larp.exe).
+    // Multiplayer (the "true" below): every family carries larp's mods loader (apps\<name>\src\mods.rs: the DLLs of
+    // <root>\mods and <exe folder>\mods are loaded at start), which is all the multiplayer mod needs.
+    // shortcut: played on LarpCity and VODKA only; Funk Larp, Clancy and VIctory Bogdy are open on that evidence.
     public static readonly PortDef[] Defs =
     {
         new("funk", "Funk Larp", "funkyraptorzz/funk-larp", new[] { @"bin\larp.exe" }, "script", @"bin\launch-funk.ps1", null,
-            new[] { "larp" }, false, new[] { "data", @"%APPDATA%\funk-larp\data" }, "game-dir.txt"),
+            new[] { "larp" }, true, new[] { "data", @"%APPDATA%\funk-larp\data" }, "game-dir.txt"),
         new("clancy", "Clancy", "ka1qux/clancy-larp", new[] { @"bin\clancy.exe" }, "entry", null, "Clancy Launcher.exe",
-            new[] { "clancy" }, false, new[] { "data" }, null),
+            new[] { "clancy" }, true, new[] { "data" }, null),
         new("victory", "VIctory Bogdy", "ByBogdy/victory-bogdy", new[] { "victory-amd.exe" }, "entry", null, "PLAY.cmd",
-            new[] { "victory-amd" }, false, Array.Empty<string>(), "game-folder.txt"),
+            new[] { "victory-amd" }, true, Array.Empty<string>(), "game-folder.txt"),
         new("vodka", "VODKA", "skuza-oss/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
         new("larpcity", "LarpCity", "larpcity/larp", LarpCores, "script", @"bin\launch.ps1", null,

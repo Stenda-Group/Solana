@@ -2,8 +2,7 @@
 # https://stenda.fr/apps/solana/download/, where every installed Solana looks for its update at start.
 #   powershell -ExecutionPolicy Bypass -File tools\release.ps1
 # Raise <Version> first. Whatever is not committed yet goes into a "Release vX.Y.Z" commit.
-# shortcut: never run yet (nothing is published); the upload has 120 s per file (deployer.sh), raise it there
-# if a 50 MB exe does not fit on this line.
+# The upload has 15 minutes per file (max-time in server\tools\deployer.sh).
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $exe = Join-Path $root 'dist\Solana.exe'

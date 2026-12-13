@@ -308,6 +308,8 @@ const T = {
   "fit.experimental": ["Expérimental sur ta carte", "Experimental on your card", "Experimental en tu tarjeta", "Sperimentale sulla tua scheda", "Экспериментально на твоей карте"],
   "fit.untested": ["Non testé sur ta carte", "Untested on your card", "Sin probar en tu tarjeta", "Non testato sulla tua scheda", "Не проверен на твоей карте"],
   "fit.no": ["Incompatible avec ta carte", "Not for your card", "Incompatible con tu tarjeta", "Incompatibile con la tua scheda", "Не подходит твоей карте"],
+  "upd.down": ["Mise à jour {0} · {1} %", "Update {0} · {1}%", "Actualización {0} · {1} %", "Aggiornamento {0} · {1}%", "Обновление {0} · {1} %"],
+  "upd.install": ["Installation…", "Installing…", "Instalando…", "Installazione…", "Установка…"],
   "mp.yes": ["Multijoueur", "Multiplayer", "Multijugador", "Multigiocatore", "Мультиплеер"],
   "mp.no": ["Multijoueur : pas encore", "Multiplayer: not yet", "Multijugador: aún no", "Multigiocatore: non ancora", "Мультиплеер: пока нет"],
   "on.unsupported": ["Le multijoueur ne fonctionne pas encore avec {0}.", "Multiplayer does not work with {0} yet.", "El multijugador aún no funciona con {0}.", "Il multigiocatore non funziona ancora con {0}.", "Мультиплеер пока не работает с {0}."],

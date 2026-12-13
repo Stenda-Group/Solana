@@ -2,6 +2,10 @@ namespace Solana;
 
 static class Program
 {
+    static Mutex? _instance;
+    // Lets the exe an update just put in place open while this one closes.
+    public static void Release() => _instance?.Dispose();
+
     [STAThread]
     static int Main(string[] args)
     {
@@ -14,9 +18,8 @@ static class Program
         if (!string.IsNullOrWhiteSpace(trial)) AppSettings.AppFolder = Path.GetFullPath(trial);
         using var instance = new Mutex(true, @"Local\Solana" + (trial == null ? "" : "-trial"), out bool first);
         if (!first) return 0;  // already open
+        _instance = instance;
         ApplicationConfiguration.Initialize();
-        // A newer Solana on its site replaces this one before the window opens (SelfUpdate); not a trial instance.
-        if (trial == null && SelfUpdate.Run(args, instance.Dispose)) return 0;
         Application.Run(new MainWindow());
         return 0;
     }

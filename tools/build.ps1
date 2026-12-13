@@ -5,9 +5,12 @@ $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
 # The intermediate build (an exe surrounded by DLLs) is kept out of the project: the only exe here is dist's.
 $work = Join-Path $env:TEMP 'Solana-build'
+# A Solana still open from dist keeps running: its exe steps aside, as for an update (deleted at its next start).
+$exe = Join-Path $dist 'Solana.exe'
+if (Test-Path $exe) { Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue; Move-Item $exe "$exe.old" -Force }
 dotnet publish (Join-Path $root 'app\Solana.csproj') -c Release -o $dist --artifacts-path $work --nologo -v q
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-Get-ChildItem $dist -File | Where-Object Name -ne 'Solana.exe' | Remove-Item
+Get-ChildItem $dist -File | Where-Object Name -ne 'Solana.exe' | Remove-Item -ErrorAction SilentlyContinue
 # What an older build left in the project, unless a launcher is still running from there.
 $old = Join-Path $root 'app\bin'
 if (-not (Get-Process Solana -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$old\*" })) {

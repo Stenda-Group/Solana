@@ -195,6 +195,15 @@ sealed class MainWindow : Form
             _view.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { rid, ok = true }));
             return;
         }
+        if (action == "selfUpdate")
+        {
+            // A newer Solana comes down behind the page's splash, which is told how far it is; then this window closes.
+            bool updated = await Task.Run(() => SelfUpdate.Run(Environment.GetCommandLineArgs(), Program.Release, (version, percent) =>
+                BeginInvoke(() => _view.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { @event = "update", version, percent })))));
+            _view.CoreWebView2?.PostWebMessageAsJson(JsonSerializer.Serialize(new { rid, ok = true, data = updated }));
+            if (updated) Close();
+            return;
+        }
         try
         {
             object? data = await Task.Run(() => _bridge.Handle(action, m));

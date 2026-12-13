@@ -342,3 +342,7 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 #splash img { height: 120px; filter: drop-shadow(0 10px 30px rgba(255, 46, 136, .4)); }
 #splash i { width: 34px; height: 34px; border-radius: 50%; border: 3px solid rgba(255, 255, 255, .14); border-top-color: var(--pink, #ff2e88); animation: spin .8s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+/* Solana's own update: the spinner gives way to its text and its bar. */
+#splash p { margin: 0; color: var(--mute, #a99fc0); font-size: 14px; font-variant-numeric: tabular-nums; }
+#splash .bar { width: 300px; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(255, 255, 255, .12); }
+#splash .bar b { display: block; height: 100%; width: 0; background: linear-gradient(90deg, #ffb347, #ff5f8f, #a24bff); transition: width .2s; }

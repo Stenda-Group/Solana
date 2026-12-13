@@ -40,6 +40,7 @@ let nextId = 1;
 view?.addEventListener('message', e => {
   const m = e.data, w = waiting.get(m?.rid);
   if (m?.event === 'window') document.body.classList.toggle('maxed', m.maximized);
+  if (m?.event === 'update') updating(m);
   if (!w) return;
   waiting.delete(m.rid);
   m.ok ? w.resolve(m.data) : w.reject(m);
@@ -798,8 +799,19 @@ document.addEventListener('input', e => {
 });
 
 // ---------- Start ----------
+// Solana's own update, on the splash: its version, how far the download is.
+function updating(m) {
+  const splash = $('#splash');
+  if (!splash) return;
+  splash.querySelector('i').hidden = true;
+  const text = splash.querySelector('p'), bar = splash.querySelector('.bar');
+  text.hidden = bar.hidden = false;
+  text.textContent = m.percent >= 100 ? t('upd.install') : t('upd.down', m.version, m.percent);
+  bar.firstElementChild.style.width = Math.min(m.percent, 100) + '%';
+}
 (async () => {
   setLanguage(systemLanguage());
+  const update = call('selfUpdate').catch(() => false);
   // The server is asked at once (who is signed in, what the home page shows) while the ports are looked for.
   const home = call('home').catch(() => null);
   try {
@@ -814,6 +826,7 @@ document.addEventListener('input', e => {
   const answered = await Promise.race([home, new Promise(done => setTimeout(done, 6000, null))]);
   try { if (answered) S = await call('state'); } catch { }
   render();
+  if (await update) return;  // the new Solana is starting: this window closes behind its splash
   const splash = $('#splash');
   splash.classList.add('gone');
   setTimeout(() => splash.remove(), 500);

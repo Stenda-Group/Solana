@@ -1,13 +1,11 @@
 using System.Diagnostics;
-using System.Drawing.Drawing2D;
-using System.Globalization;
 using System.Text.Json;
 
 namespace Solana;
 
-// Solana updates itself from its own site. At start, before the main window, a newer Solana.exe is downloaded in a
-// small window, checked against the SHA-256 the site publishes for it, put in place of this exe, and started.
-// Whatever goes wrong leaves the current exe as it is, and Solana opens.
+// Solana updates itself from its own site. At start, behind the page's splash (which shows how far the download is),
+// a newer Solana.exe is downloaded, checked against the SHA-256 the site publishes for it, put in place of this exe,
+// and started. Whatever goes wrong leaves the current exe as it is, and Solana opens.
 // shortcut: the exe is not code-signed, so the site's SHA-256 over HTTPS is the only proof of origin; sign it and
 // check the signature here if Solana is ever given out widely.
 static class SelfUpdate
@@ -59,8 +57,8 @@ static class SelfUpdate
     }
 
     // True when a newer version was installed and started: this process then ends. release frees what would keep
-    // the new exe from opening (the single-instance lock).
-    public static bool Run(string[] args, Action release)
+    // the new exe from opening (the single-instance lock); progress is given the version and the percent downloaded.
+    public static bool Run(string[] args, Action release, Action<string, int> progress)
     {
         string? exe = Environment.ProcessPath;
         if (exe == null) return false;
@@ -69,9 +67,8 @@ static class SelfUpdate
         try
         {
             if (Pick(ReadFeed(), Current) is not { } found) return false;
-            using var window = new UpdateWindow(found, exe + ".new");
-            Application.Run(window);
-            if (window.Failure != null) throw window.Failure;
+            progress(found.Tag, 0);
+            Catalog.Download(found.Url, found.Digest, found.Size, exe + ".new", p => progress(found.Tag, p), minutes: 5);
             Swap(exe + ".new", exe);
             Note($"updated to {found.Tag}");
             release();
@@ -98,110 +95,5 @@ static class SelfUpdate
             File.AppendAllText(Path.Combine(AppSettings.AppFolder, "launcher.log"), $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}  launcher: {text}{Environment.NewLine}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-    }
-
-    // The interface's language, as the page picks it: the one chosen in the launcher, else the system's, else English.
-    static string Language()
-    {
-        string chosen = AppSettings.Load().Language, system = CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
-        return Texts.ContainsKey(chosen) ? chosen : Texts.ContainsKey(system) ? system : "en";
-    }
-
-    static readonly Dictionary<string, (string Title, string Download, string Install)> Texts = new()
-    {
-        ["fr"] = ("Mise à jour {0}", "Téléchargement… {0} %", "Installation…"),
-        ["en"] = ("Update {0}", "Downloading… {0}%", "Installing…"),
-        ["es"] = ("Actualización {0}", "Descargando… {0} %", "Instalando…"),
-        ["it"] = ("Aggiornamento {0}", "Download… {0}%", "Installazione…"),
-        ["ru"] = ("Обновление {0}", "Загрузка… {0} %", "Установка…"),
-    };
-
-    // The window shown while the new version comes down: no button, it closes by itself.
-    sealed class UpdateWindow : Form
-    {
-        static readonly Color Ink = Color.FromArgb(244, 239, 252), Mute = Color.FromArgb(169, 159, 192);
-        readonly (string Title, string Download, string Install) _text = Texts[Language()];
-        readonly Found _found;
-        readonly string _destination;
-        int _percent;
-        bool _finished;  // the download ended: the window closes by itself, which is not the user giving up
-        public Exception? Failure { get; private set; }
-
-        public UpdateWindow(Found found, string destination)
-        {
-            (_found, _destination) = (found, destination);
-            Text = "Solana";
-            FormBorderStyle = FormBorderStyle.None;
-            StartPosition = FormStartPosition.CenterScreen;
-            ShowInTaskbar = true;
-            TopMost = true;
-            DoubleBuffered = true;
-            KeyPreview = true;  // Esc gives the update up: the launcher opens as it is
-            ClientSize = new Size(460 * DeviceDpi / 96, 170 * DeviceDpi / 96);
-            BackColor = Color.FromArgb(18, 12, 34);
-            using var icon = typeof(SelfUpdate).Assembly.GetManifestResourceStream("www/img/icon.ico");
-            if (icon != null) Icon = new Icon(icon);
-        }
-
-        protected override void OnShown(EventArgs e)
-        {
-            base.OnShown(e);
-            Task.Run(() =>
-            {
-                try { Catalog.Download(_found.Url, _found.Digest, _found.Size, _destination, p => Post(() => { _percent = p; Invalidate(); }), minutes: 5); }
-                catch (Exception ex) { Failure ??= ex; }
-                Post(() => { _finished = true; Close(); });
-            });
-        }
-
-        // The window may be gone (Esc) while the download still reports.
-        void Post(Action action)
-        {
-            try { if (IsHandleCreated) BeginInvoke(action); } catch (InvalidOperationException) { }
-        }
-
-        protected override void OnKeyDown(KeyEventArgs e)
-        {
-            if (e.KeyCode == Keys.Escape) Close();
-            base.OnKeyDown(e);
-        }
-
-        protected override void OnFormClosing(FormClosingEventArgs e)
-        {
-            // Close() reports UserClosing too: only a window closed before the download ended was given up.
-            if (!_finished) Failure ??= new OperationCanceledException("closed by the user");
-            base.OnFormClosing(e);
-        }
-
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics;
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.ClearTypeGridFit;
-            float s = DeviceDpi / 96f;
-            int w = ClientSize.Width, h = ClientSize.Height;
-            using (var border = new Pen(Color.FromArgb(70, 255, 255, 255))) g.DrawRectangle(border, 0, 0, w - 1, h - 1);
-            using var small = new Font("Segoe UI", 8.5f, FontStyle.Bold);
-            using var title = new Font("Segoe UI", 17f, FontStyle.Bold);
-            using var body = new Font("Segoe UI", 10f);
-            using var gold = new SolidBrush(Color.FromArgb(255, 209, 102));
-            using var ink = new SolidBrush(Ink);
-            using var mute = new SolidBrush(Mute);
-            g.DrawString("SOLANA", small, gold, 28 * s, 26 * s);
-            g.DrawString(string.Format(_text.Title, _found.Tag), title, ink, 26 * s, 46 * s);
-            g.DrawString(_percent >= 100 ? _text.Install : string.Format(_text.Download, _percent), body, mute, 28 * s, 92 * s);
-            // The progress bar, in the launcher's sunset colours.
-            var track = new RectangleF(28 * s, 128 * s, w - 56 * s, 8 * s);
-            using (var back = new SolidBrush(Color.FromArgb(40, 255, 255, 255))) g.FillRectangle(back, track);
-            if (_percent <= 0) return;
-            var fill = new RectangleF(track.X, track.Y, track.Width * Math.Min(_percent, 100) / 100f, track.Height);
-            using var sunset = new LinearGradientBrush(track, Color.FromArgb(255, 179, 71), Color.FromArgb(162, 75, 255), 0f);
-            sunset.InterpolationColors = new ColorBlend
-            {
-                Colors = new[] { Color.FromArgb(255, 179, 71), Color.FromArgb(255, 95, 143), Color.FromArgb(162, 75, 255) },
-                Positions = new[] { 0f, .52f, 1f },
-            };
-            g.FillRectangle(sunset, fill);
-        }
     }
 }

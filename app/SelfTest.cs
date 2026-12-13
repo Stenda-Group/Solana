@@ -76,7 +76,10 @@ static class SelfTest
         var clancy = Ports.Inspect(Make("Clancy", @"bin\clancy.exe", "Clancy Launcher.exe", "VERSION"));
         var victory = Ports.Inspect(Make("victory", "victory-amd.exe", "PLAY.cmd"));
         var vodka = Ports.Inspect(Make("vodka", "vodka.exe", "CHANGELOG.md"));
-        Check("families: Funk Larp, by its script, with its folder's version", funk is { Kind: "Funk Larp", Version: "1.5.2", Script: true } && funk.Def is { Launch: "script", Online: false });
+        Check("families: Funk Larp, by its script, with its folder's version", funk is { Kind: "Funk Larp", Version: "1.5.2", Script: true } && funk.Def is { Launch: "script", Online: true });
+        // The multiplayer mod goes where each port's loader looks: <root>\mods, or the mods folder beside its program.
+        Check("families: each has its mods folder where its loader reads", Ports.ModsDir(funk) == Path.Combine(funk.Folder, "mods") && Ports.ModsDir(clancy!) == Path.Combine(clancy!.Folder, "bin", "mods")
+            && Ports.ModsDir(victory!) == Path.Combine(victory!.Folder, "mods") && clancy.Def.Online && victory.Def.Online, $"{Ports.ModsDir(funk)} | {Ports.ModsDir(clancy)} | {Ports.ModsDir(victory)}");
         Check("families: Clancy, by its program, with its VERSION file", clancy is { Kind: "Clancy", Version: "1.8.3", Script: false } && clancy.Def.Launch == "entry");
         Check("families: VIctory Bogdy, by its program", victory is { Kind: "VIctory Bogdy", Version: "" } && victory.Def.Launch == "entry");
         Check("families: VODKA, with its changelog's version", vodka is { Kind: "VODKA", Version: "0.7.0" } && vodka.Def is { Launch: "program", Online: true });
