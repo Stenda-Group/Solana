@@ -21,6 +21,7 @@
 
 #include "natives.h"
 #include "protocol.h"
+#include "rendezvous.h"
 
 namespace {
 
@@ -259,14 +260,103 @@ void answerQuery(const sockaddr_in& to, uint16_t seq) {
     sendto(g_sock, buf, sizeof(buf), 0, (const sockaddr*)&to, sizeof(to));
 }
 
+// ---------------------------------------------------------------------------
+// Meeting through home routers, with no port to open (rendezvous.h). The app reads LeonidaOnline.net, written
+// here: this socket's public address and whether the partner is there. For a host it writes LeonidaOnline.peer:
+// the public address of who asked to join. A packet sent there opens this side's router and firewall to them.
+// shortcut: routers that give each destination another port (some mobile links) are not passed, open the port then.
+// ---------------------------------------------------------------------------
+const char* const STUN_HOSTS[][2] = {{"stun.l.google.com", "19302"}, {"stun.cloudflare.com", "3478"}};
+sockaddr_in g_stun[2]{};
+int g_stunCount = -1;  // -1: names not looked up yet
+int g_stunTurn = 0;    // stays on the server that answered
+std::string g_public, g_written;
+sockaddr_in g_knock{};
+bool g_knocking = false;
+double g_nextStun = 0, g_nextFiles = 0, g_nextPunch = 0;
+
+void rendezvousTick() {
+    double t = nowMs();
+    if (g_stunCount < 0) {
+        g_stunCount = 0;
+        for (auto& host : STUN_HOSTS) {
+            addrinfo hint{}, *res = nullptr;
+            hint.ai_family = AF_INET;
+            hint.ai_socktype = SOCK_DGRAM;
+            if (getaddrinfo(host[0], host[1], &hint, &res) == 0 && res) memcpy(&g_stun[g_stunCount++], res->ai_addr, sizeof(sockaddr_in));
+            if (res) freeaddrinfo(res);
+        }
+        if (!g_stunCount) logf("no STUN server found: the public address stays unknown");
+    }
+    if (g_stunCount > 0 && t >= g_nextStun) {
+        if (g_public.empty()) ++g_stunTurn;
+        unsigned char ask[20], id[12];
+        for (auto& b : id) b = (unsigned char)rand();
+        stunRequest(ask, id);
+        const sockaddr_in& to = g_stun[g_stunTurn % g_stunCount];
+        sendto(g_sock, (const char*)ask, sizeof(ask), 0, (const sockaddr*)&to, sizeof(to));
+        g_nextStun = t + (g_public.empty() ? 2000 : 15000);  // then it keeps the router's door open
+    }
+    bool linked;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        linked = g_peer.known && t - g_peer.lastPacket <= PEER_TIMEOUT_MS;
+    }
+    if (t >= g_nextFiles) {
+        g_nextFiles = t + 1000;
+        std::string now = "public=" + g_public + "\npartner=" + (linked ? "1" : "0") + "\n";
+        if (now != g_written)
+            if (FILE* f = _wfopen((g_dir + L"\\LeonidaOnline.net").c_str(), L"w")) {
+                fputs(now.c_str(), f);
+                fclose(f);
+                g_written = now;
+            }
+        if (S.host) {
+            char text[64] = "";
+            if (FILE* f = _wfopen((g_dir + L"\\LeonidaOnline.peer").c_str(), L"r")) {
+                fgets(text, sizeof(text), f);
+                fclose(f);
+            }
+            unsigned char ip[4];
+            int port = 0;
+            sockaddr_in to{};
+            bool asked = parseEndpoint(text, ip, port);
+            if (asked) {
+                to.sin_family = AF_INET;
+                memcpy(&to.sin_addr, ip, 4);
+                to.sin_port = htons((u_short)port);
+                if (!g_knocking || !sameAddress(to, g_knock)) logf("someone asks to join from %d.%d.%d.%d:%d: opening the way", ip[0], ip[1], ip[2], ip[3], port);
+                g_knock = to;
+            }
+            g_knocking = asked;
+        }
+    }
+    if (S.host && g_knocking && !linked && t >= g_nextPunch) {
+        PacketHeader h{PROTOCOL_MAGIC, PROTOCOL_VERSION, PACKET_PUNCH, 0};
+        sendto(g_sock, (const char*)&h, sizeof(h), 0, (const sockaddr*)&g_knock, sizeof(g_knock));
+        g_nextPunch = t + 500;
+    }
+}
+
 std::atomic<bool> g_cheatsAllowed{false};  // guest: the host's word on ViceMenu, false until it comes
 DWORD WINAPI receiveThread(LPVOID) {
     char buf[512];
     while (g_running) {
+        rendezvousTick();
         sockaddr_in from{};
         int len = sizeof(from);
         int n = recvfrom(g_sock, buf, sizeof(buf), 0, (sockaddr*)&from, &len);
         if (n < (int)sizeof(PacketHeader)) continue;
+        if ((unsigned char)buf[0] == 0x01 && buf[1] == 0x01) {  // a STUN answer, taken from the servers asked only
+            bool known = false;
+            for (int i = 0; i < g_stunCount; ++i) known = known || sameAddress(from, g_stun[i]);
+            std::string seen = known ? stunParse((const unsigned char*)buf, n) : "";
+            if (!seen.empty() && seen != g_public) {
+                g_public = seen;
+                logf("public address: %s", seen.c_str());
+            }
+            continue;
+        }
         PacketHeader h;
         memcpy(&h, buf, sizeof(h));
         if (h.magic != PROTOCOL_MAGIC || h.version != PROTOCOL_VERSION) continue;
@@ -812,8 +902,7 @@ void draw(const View& v, const Vector3& me) {
 
     float dot = 0.0065f, cx = x + 0.013f * k, cy = y + 0.0125f;  // green: linked, orange: waiting
     drawRect(cx - dot * k / 2, cy - dot / 2, dot * k, dot, fade(tone, ease));
-    drawText("LEONIDA", x + 0.022f * k, y + 0.0065f, 0.0105f, fade(C_WHITE, ease), 0);
-    drawText("ONLINE", x + 0.0745f * k, y + 0.0065f, 0.0105f, fade(C_ORANGE, ease), 0);
+    drawText("SOLANA", x + 0.022f * k, y + 0.0065f, 0.0105f, fade(C_WHITE, ease), 0);
     float pw = 0.036f * k;  // role pill
     box(x + w - pw - 0.008f * k, y + 0.0055f, pw, 0.0135f, 0.0045f, fade(0xFFFFFF14, ease), k);
     drawText(S.host ? "HOST" : "CLIENT", x + w - pw / 2 - 0.008f * k, y + 0.0075f, 0.0085f, fade(C_GREY, ease), 1);
@@ -1097,6 +1186,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         loadSettings();
+        _wremove((g_dir + L"\\LeonidaOnline.net").c_str());  // the last game's: the app must not read it as this one's
         if (openNetwork()) {
             g_running = true;
             // CreateThread, not std::thread: the CRT pins the DLL for as long as its thread runs, so a hot reload

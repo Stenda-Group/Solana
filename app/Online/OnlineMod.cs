@@ -39,6 +39,42 @@ static class OnlineMod
 {
     public static readonly string[] ModFiles = { "ViceHook.dll", "LeonidaOnline.asi", "ViceMenu.asi" };
     const string Plugin = "LeonidaOnline.asi", Ini = "LeonidaOnline.ini", Off = ".off";  // ".off": not loaded, as on the Mods page
+    // Written by the plugin: its game's public address and whether the partner is there. Written for a hosting
+    // plugin: the public address of who asks to join (plugin\rendezvous.h).
+    const string Net = "LeonidaOnline.net", Peer = "LeonidaOnline.peer";
+
+    public static (string address, bool partner) ReadNet(PortInfo port) => ParseNet(ReadShared(Path.Combine(Ports.ModsDir(port), Net)));
+
+    public static (string address, bool partner) ParseNet(string text)
+    {
+        string Value(string key) => text.Split('\n').Select(l => l.Trim()).FirstOrDefault(l => l.StartsWith(key + "="))?[(key.Length + 1)..] ?? "";
+        string address = Value("public");
+        return (System.Text.RegularExpressions.Regex.IsMatch(address, @"\A\d{1,3}(\.\d{1,3}){3}:\d{1,5}\z") ? address : "", Value("partner") == "1");
+    }
+
+    // The plugin may be writing the file at this very moment: then nothing is read, and the next look tells.
+    static string ReadShared(string file)
+    {
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    // Empty: nobody asks any more.
+    public static void WritePeer(PortInfo port, string endpoint)
+    {
+        string file = Path.Combine(Ports.ModsDir(port), Peer);
+        try
+        {
+            if (endpoint.Length == 0) File.Delete(file);
+            else if (ReadShared(file).Trim() != endpoint) File.WriteAllText(file, endpoint + "\n", Encoding.ASCII);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
 
     public static bool Installed(PortInfo port) => File.Exists(Path.Combine(Ports.ModsDir(port), Plugin));
 
@@ -55,6 +91,7 @@ static class OnlineMod
                 src.CopyTo(dst);
             File.Delete(target + Off);
         }
+        foreach (var f in new[] { Net, Peer }) File.Delete(Path.Combine(mods, f));  // the last game's
         WriteIni(port, s, name, language);
     }
 
@@ -88,6 +125,6 @@ static class OnlineMod
 
     public static void Uninstall(PortInfo port)
     {
-        foreach (var f in new[] { Plugin, Plugin + Off, Ini }) File.Delete(Path.Combine(Ports.ModsDir(port), f));
+        foreach (var f in new[] { Plugin, Plugin + Off, Ini, Net, Peer }) File.Delete(Path.Combine(Ports.ModsDir(port), f));
     }
 }

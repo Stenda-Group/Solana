@@ -125,7 +125,13 @@ static class SelfTest
         OnlineMod.Rest(port);
         Check("online: a solo game sets the plugin aside and keeps ViceHook", !OnlineMod.Installed(port) && File.Exists(Path.Combine(mods, "LeonidaOnline.asi.off")) && File.Exists(Path.Combine(mods, "ViceHook.dll")));
         s.ViceMenu = true;
+        File.WriteAllText(Path.Combine(mods, "LeonidaOnline.net"), "public=88.1.2.3:27350\npartner=1\n");
+        OnlineMod.WritePeer(port, "90.4.5.6:31000");
+        Check("online: the game's public address is read, the address of who asks to join is left for it",
+            OnlineMod.ReadNet(port) == ("88.1.2.3:27350", true) && File.ReadAllText(Path.Combine(mods, "LeonidaOnline.peer")).Trim() == "90.4.5.6:31000"
+            && OnlineMod.ParseNet("public=\npartner=0\n") == ("", false) && OnlineMod.ParseNet("public=evil;rm\n").address == "");
         OnlineMod.Install(port, s, "A\nB", "en");
+        Check("online: a new game starts without the last one's addresses", !File.Exists(Path.Combine(mods, "LeonidaOnline.net")) && !File.Exists(Path.Combine(mods, "LeonidaOnline.peer")));
         Check("online: a multiplayer game puts it back, with one name line", OnlineMod.Installed(port) && !File.Exists(Path.Combine(mods, "LeonidaOnline.asi.off")) && File.Exists(Path.Combine(mods, "ViceMenu.asi"))
             && File.ReadAllText(Path.Combine(mods, "LeonidaOnline.ini"), System.Text.Encoding.Unicode).Contains("name=AB\r\n"));
         OnlineMod.Uninstall(port);

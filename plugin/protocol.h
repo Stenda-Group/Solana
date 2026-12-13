@@ -13,6 +13,7 @@ constexpr uint8_t PACKET_INFO = 5;     // a host's answer, with the seq of the q
 constexpr uint8_t PACKET_CHAT = 6;     // a line typed in the in-game console
 constexpr uint8_t PACKET_STATE = 7;    // weapon in hand and wanted level, 4 times a second
 constexpr uint8_t PACKET_SHOT = 8;     // one shot, and where it went
+constexpr uint8_t PACKET_PUNCH = 9;    // from a host to who asked to join: opens the host's router and firewall to them (no payload)
 constexpr uint8_t POSE_IN_VEHICLE = 1;
 constexpr int NAME_MAX = 32;
 constexpr int CHAT_MAX = 96;

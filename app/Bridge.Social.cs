@@ -19,7 +19,8 @@ sealed partial class Bridge
     bool _published;      // a hosted game is listed on the server
     Internet.Result? _internet;
     FakePlayer? _fake;
-    System.Threading.Timer? _beat;
+    System.Threading.Timer? _beat, _meeting;
+    PortInfo? _sessionPort;  // the port that game was started on
 
     string Token => Api.Unprotect(_s.Session);
 
@@ -40,6 +41,7 @@ sealed partial class Bridge
                     catch (AppError) { }
                     if (_me == null && Token.Length > 0) Signed(() => Api.Call("me", null, Token), keepToken: true);
                     _beat ??= new System.Threading.Timer(_ => Beat(), null, TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(30));
+                    _meeting ??= new System.Threading.Timer(_ => Meet(), null, TimeSpan.FromSeconds(6), TimeSpan.FromSeconds(6));
                 }
                 break;
 
@@ -207,23 +209,58 @@ sealed partial class Bridge
             string state = hosting ? "hosting" : running ? "playing" : "online";
             var answer = Api.Call("presence", new JsonObject { ["state"] = state, ["detail"] = running && port != null ? $"{port.Kind} {port.Version}".Trim() : "" }, token);
             lock (_lock) _social = answer.DeepClone();
-            // A hosted game is listed with the address others can reach: the public one once the port is open, else a
-            // game VPN's. A plain local address would be of no use to a friend elsewhere.
-            string? address = internet?.PublicAddress is { Length: > 0 } pub ? pub : VpnAddress() ?? PublicAddress();
-            if (hosting && online.Visibility != "private" && address != null && port != null)
-            {
-                Api.Call("serverPublish", new JsonObject
-                {
-                    ["name"] = (_me?["name"]?.GetValue<string>() ?? online.Name), ["address"] = $"{address}:{online.Port}", ["port_kind"] = port.Kind,
-                    ["players"] = 1, ["max_players"] = 2, ["visibility"] = online.Visibility, ["build"] = "1.0.2.1", ["mod_version"] = Version,
-                }, token);
-                _published = true;
-            }
+            if (hosting && port != null && Publish(port, online, internet, token) != null) _published = true;
             else if (_published) { _published = false; Api.Call("serverClose", null, token); }
         }
         catch (AppError e) when (e.Code == "api_auth") { SignOut(); }
         catch (AppError) { }
     }
+
+    // A hosted game is told to the server with the address others reach it at: the one its own game was seen at
+    // from the internet (the plugin asks a STUN server), else this PC's public address, else a game VPN's. A private
+    // game is told too, and listed to nobody: who was given the address can then knock (Meet). Returns the knocks.
+    JsonNode? Publish(PortInfo port, OnlineSettings online, Internet.Result? internet, string token)
+    {
+        string seen = OnlineMod.ReadNet(_sessionPort ?? port).address;
+        string? lone = internet?.PublicAddress is { Length: > 0 } opened ? opened : PublicAddress() ?? VpnAddress();
+        string? address = seen.Length > 0 ? seen : lone == null ? null : $"{lone}:{online.Port}";
+        if (address == null) return null;
+        return Api.Call("serverPublish", new JsonObject
+        {
+            ["name"] = (_me?["name"]?.GetValue<string>() ?? online.Name), ["address"] = address, ["port_kind"] = port.Kind,
+            ["players"] = 1, ["max_players"] = 2, ["visibility"] = online.Visibility, ["build"] = "1.0.2.1", ["mod_version"] = Version,
+        }, token)["knocks"];
+    }
+
+    // Every 6 s while a multiplayer game waits for its partner: the two games meet through the server, with no
+    // port to open. The guest leaves its game's public address for the host; the host's game, told of it, sends
+    // a packet there, which opens the host's router and firewall to the guest. Once they talk, nothing is asked.
+    void Meet()
+    {
+        string token = Token;
+        if (token.Length == 0 || !Monitor.TryEnter(_meetLock)) return;
+        try
+        {
+            PortInfo? port;
+            bool hosting;
+            OnlineSettings online;
+            Internet.Result? internet;
+            lock (_lock) { port = _sessionPort; hosting = _hosting; online = _s.Online; internet = _internet; if (!_session || port == null) return; }
+            if (!Running()) return;
+            var (mine, partner) = OnlineMod.ReadNet(port);
+            if (partner) { if (hosting) OnlineMod.WritePeer(port, ""); return; }
+            if (hosting)
+            {
+                var knocks = Publish(port, online, internet, token) as JsonArray;
+                OnlineMod.WritePeer(port, knocks?.FirstOrDefault()?.GetValue<string>() ?? "");
+            }
+            else if (mine.Length > 0)
+                Api.Call("serverKnock", new JsonObject { ["address"] = $"{online.Address}:{online.JoinPort}", ["endpoint"] = mine }, token);
+        }
+        catch (AppError) { }
+        finally { Monitor.Exit(_meetLock); }
+    }
+    readonly object _meetLock = new();
 
     object AccountState() => new
     {
@@ -244,8 +281,11 @@ sealed partial class Bridge
         _s.Save();
         _session = true;
         _hosting = _s.Online.Host;
-        if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, _s.Language); return; }
-        OnlineMod.Install(port, _s.Online, name, _s.Language);
+        _sessionPort = port;
+        // The plugin speaks the language of the app: the system's when none was chosen.
+        string language = _s.Language.Length > 0 ? _s.Language : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+        if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, language); return; }
+        OnlineMod.Install(port, _s.Online, name, language);
         Play(_s.Online.Save);
     }
 
@@ -350,7 +390,7 @@ sealed partial class Bridge
             session = new { active = _session && Running(), host = o.Host, address = o.Address, port = o.Host ? o.Port : o.JoinPort },
             supported = port?.Def.Online ?? false, installed = port != null && OnlineMod.Installed(port),
             // What a distant partner types: the public address, and a game VPN's. A local address is of no use to them.
-            addresses = LocalAddresses().Where(a => a.network != "lan").Select(a => new { a.address, a.network }).ToArray(), listed = _published,
+            addresses = LocalAddresses().Where(a => a.network != "lan").Select(a => new { a.address, a.network }).ToArray(), listed = _published && o.Visibility != "private",
             publicAddress = _internet?.PublicAddress is { Length: > 0 } opened ? opened : PublicAddress(),
             internet = _internet == null ? null : new { address = _internet.PublicAddress, mapped = _internet.Mapped },
             fake = _fake == null ? null : new { poses = _fake.PosesReceived, host = _fake.HostName },
@@ -383,6 +423,7 @@ sealed partial class Bridge
     public void CloseSocial()
     {
         _beat?.Dispose();
+        _meeting?.Dispose();
         _fake?.Dispose();
         // The server forgets a silent player after 90 s by itself: nothing to say on the way out.
     }
