@@ -334,6 +334,8 @@ const T = {
   "on.mapped": ["port ouvert sur la box", "port opened on the router", "puerto abierto en el router", "porta aperta sul router", "порт открыт на роутере"],
   "on.notMapped": ["port à ouvrir à la main sur la box", "port to open by hand on the router", "puerto a abrir a mano en el router", "porta da aprire a mano sul router", "порт нужно открыть вручную"],
   "on.player": ["Mon joueur", "My player", "Mi jugador", "Il mio giocatore", "Мой игрок"],
+  "on.save": ["Sauvegarde", "Save", "Partida guardada", "Salvataggio", "Сохранение"],
+  "on.saveAuto": ["La plus récente", "The most recent", "La más reciente", "Il più recente", "Самое последнее"],
   "on.name": ["Nom", "Name", "Nombre", "Nome", "Имя"],
   "on.look": ["Personnage", "Character", "Personaje", "Personaggio", "Персонаж"],
   "on.color": ["Couleur du nom", "Name colour", "Color del nombre", "Colore del nome", "Цвет имени"],

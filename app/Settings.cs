@@ -12,6 +12,14 @@ sealed class AppError(string code, string detail = "") : Exception(code + (detai
 // What the launcher remembers for one port.
 sealed class PortPrefs
 {
+    // The same preferences on another data profile, for one game: nothing is remembered.
+    public PortPrefs On(string profile)
+    {
+        var copy = (PortPrefs)MemberwiseClone();
+        copy.Profile = profile;
+        return copy;
+    }
+
     public bool SeriesS { get; set; }
     public bool Intro { get; set; }
     public string Profile { get; set; } = "data";  // the data folder the game starts on (ports started by a script)

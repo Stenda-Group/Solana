@@ -246,7 +246,7 @@ sealed partial class Bridge
         _hosting = _s.Online.Host;
         if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, _s.Language); return; }
         OnlineMod.Install(port, _s.Online, name, _s.Language);
-        Play();
+        Play(_s.Online.Save);
     }
 
     void ApplyOnline(JsonObject m)
@@ -261,6 +261,7 @@ sealed partial class Bridge
         o.ViceMenu = r["viceMenu"]?.GetValue<bool>() ?? o.ViceMenu;
         o.GuestCheats = r["guestCheats"]?.GetValue<bool>() ?? o.GuestCheats;
         if (r["visibility"]?.GetValue<string>() is "friends" or "public" or "private") o.Visibility = r["visibility"]!.GetValue<string>();
+        if (r["save"]?.GetValue<string>() is { Length: <= 400 } save) o.Save = save;  // checked against the port's saves when the game starts
     }
 
     // The page sends model keys and colours as hex: anything else stays out of the .ini.
@@ -344,7 +345,8 @@ sealed partial class Bridge
         var o = _s.Online;
         return new
         {
-            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, visibility = o.Visibility },
+            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, visibility = o.Visibility, save = o.Save },
+            saves = SaveChoices(port),
             session = new { active = _session && Running(), host = o.Host, address = o.Address, port = o.Host ? o.Port : o.JoinPort },
             supported = port?.Def.Online ?? false, installed = port != null && OnlineMod.Installed(port),
             // What a distant partner types: the public address, and a game VPN's. A local address is of no use to them.

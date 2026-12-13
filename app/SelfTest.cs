@@ -559,6 +559,16 @@ static class SelfTest
                 && Directory.EnumerateDirectories(Path.Combine(older, "saves-replaced"), slot, SearchOption.AllDirectories).Any() && Saves.Sync(newer, older) == 0);
             break;
         }
+        // A game on a chosen save: the others step aside for its time, then take their slots back.
+        string chosenId = Saves.List(title).First(s => s.Active).Id, keptFolder = Path.Combine(title, chosenId);
+        string slot2 = Path.Combine(Path.GetDirectoryName(keptFolder)!, "SARC0042~" + name.Split('~')[1]);
+        Saves.CopyTree(keptFolder, slot2);
+        int known = Saves.List(title).Count;
+        bool alone = Saves.Only(title, chosenId) == 1 && Saves.List(title).Where(s => s.Active).Select(s => s.Id).SequenceEqual(new[] { chosenId });
+        Saves.CopyTree(keptFolder, slot2);  // the game writes that slot during the game
+        Check("chosen save: the others step aside, then come back; what the game wrote in their slot goes aside",
+            alone && Saves.Rejoin(title) == 1 && Saves.List(title) is var after && after.Count(s => s.Active) == 2 && after.Count == known + 1
+            && !Directory.Exists(Path.Combine(title, "saves-session")) && Saves.Rejoin(title) == 0 && Code(() => Saves.Only(title, @"saves\..\..")) == "bad_path");
         Check("an id outside the saves is refused", Code(() => Saves.Disable(title, @"..\..\x\SARC0001~ab")) == "bad_path");
     }
 }

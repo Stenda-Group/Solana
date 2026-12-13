@@ -37,6 +37,7 @@ sealed partial class Bridge
         {
             case "scan":
                 var found = Ports.Scan(_s.ExtraFolders.Append(_s.Folder));
+                if (!Ports.GameRunning()) found.ForEach(RejoinSaves);
                 lock (_lock)
                 {
                     _ports = found;
@@ -466,7 +467,9 @@ sealed partial class Bridge
 
     // ---------------------------------------------------------------- play
 
-    void Play()
+    // save: "profile|id" for a game on a chosen save (multiplayer), on its data profile, the profile's other saves
+    // aside until the game stops; empty, or a save that is no longer there: the game picks, as usual.
+    void Play(string save = "")
     {
         var port = RequirePort();
         var prefs = _s.For(port.Folder);
@@ -475,25 +478,73 @@ sealed partial class Bridge
         if (port.Kind == "LarpCity" && Installer(port).RecoveryPending) throw new AppError("update_recovery");
         string dir = Ports.GameDir(port, prefs);
         if (!Ports.GameDirValid(dir) && port.Def.Launch != "entry") throw new AppError("no_game", dir);
-        Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {prefs.Profile}");
-        SyncSaves(port, pull: true);
-        _game = Game.Start(port, prefs, Log, code => { Log($"exit {code}"); if (!Ports.GameRunning()) SyncSaves(port, pull: false); });
+        RejoinSaves(port);
+        var chosen = ChosenSave(port, save);
+        if (chosen is { } c) prefs = prefs.On(c.profile);
+        string profile = prefs.Profile;
+        Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {profile}");
+        SyncSaves(port, profile, pull: true);
+        if (chosen is { } only) Log($"save chosen: {only.id} ({Saves.Only(only.title, only.id)} aside)");
+        try
+        {
+            _game = Game.Start(port, prefs, Log, code =>
+            {
+                Log($"exit {code}");
+                if (Ports.GameRunning()) return;
+                RejoinSaves(port);
+                SyncSaves(port, profile, pull: false);
+            });
+        }
+        catch { RejoinSaves(port); throw; }  // the game did not start: the saves put aside for it come back at once
+    }
+
+    (string profile, string title, string id)? ChosenSave(PortInfo port, string save)
+    {
+        int bar = save.IndexOf('|');
+        // shortcut: not for a port opened through its own launcher, whose exit says nothing of the game's.
+        if (bar <= 0 || port.Def.Launch == "entry") return null;
+        string profile = save[..bar], id = save[(bar + 1)..];
+        if (!Ports.Profiles(port).Contains(profile, StringComparer.OrdinalIgnoreCase) || Ports.TitleDir(Ports.DataDir(port, profile)) is not { } title) return null;
+        return Saves.List(title).Any(s => s.Active && s.Id == id) ? (profile, title, id) : null;
+    }
+
+    // The saves a game on a chosen save put aside come back: when it stops, and wherever that was missed
+    // (Solana closed before the game).
+    void RejoinSaves(PortInfo port)
+    {
+        try
+        {
+            foreach (var profile in Ports.Profiles(port))
+                if (Ports.TitleDir(Ports.DataDir(port, profile)) is { } title && Saves.Rejoin(title) is > 0 and var back) Log($"saves given back: {back} ({profile})");
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError) { Log("saves not given back: " + ex.Message); }
+    }
+
+    // The saves a multiplayer game can start on: the ones the game sees, in every data profile of the port.
+    object[] SaveChoices(PortInfo? port)
+    {
+        if (port == null || port.Def.Launch == "entry") return [];
+        try
+        {
+            return Ports.Profiles(port).SelectMany(profile => Ports.TitleDir(Ports.DataDir(port, profile)) is { } title
+                ? Saves.List(title).Where(s => s.Active).Select(s => (object)new { value = profile + "|" + s.Id, profile, title = s.Title, total = s.Total, date = s.Date, auto = s.Auto })
+                : []).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError) { return []; }
     }
 
     // The same saves on every port (the launcher's setting): before a port starts it takes what the others hold
     // newer, once it has stopped it gives them what it wrote. Between data profiles of the same name only (a port
     // without that profile is left alone: two profiles are two games); a port that never ran has no data folder yet.
     // A failure is logged and never stops the game from starting.
-    void SyncSaves(PortInfo port, bool pull)
+    void SyncSaves(PortInfo port, string profile, bool pull)
     {
         try
         {
             List<PortInfo> others;
-            string profile;
             lock (_lock)
             {
                 if (!_s.SyncSaves) return;
-                profile = _s.For(port.Folder).Profile;
                 others = _ports.Where(p => !SamePath(p.Folder, port.Folder)).ToList();
             }
             if (Ports.TitleDir(Ports.DataDir(port, profile)) is not { } mine) return;
@@ -637,6 +688,7 @@ sealed partial class Bridge
         string active;
         List<PortInfo> others;
         lock (_lock) { port = RequirePort(); active = _s.For(port.Folder).Profile; others = _ports.Where(p => !SamePath(p.Folder, port.Folder)).ToList(); }
+        if (!Ports.GameRunning()) RejoinSaves(port);
         var profiles = Ports.Profiles(port).Select(profile =>
         {
             string? title = Ports.TitleDir(Ports.DataDir(port, profile));

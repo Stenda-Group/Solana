@@ -15,7 +15,7 @@ static class Saves
 {
     // shortcut: the user folder larp creates; used only when a data folder holds no save yet.
     const string DefaultHome = @"saves\0009000000000001\00000000-0000-0000-0000-00007952987a";
-    const string Shelf = "saves-disabled";
+    const string Shelf = "saves-disabled", Session = "saves-session";
     static readonly Regex Container = new(@"\ASARC\d{4}~[0-9a-f]+\z", RegexOptions.IgnoreCase);
     const uint Story = 0x5b5eeffe, Completion = 0xd3526971, StoryPart = 0xae6e9c22, TimePlayed = 0xfcf37417;
     static readonly Dictionary<string, (DateTime stamp, SaveInfo info)> Cache = new(StringComparer.OrdinalIgnoreCase);
@@ -142,6 +142,43 @@ static class Saves
         if (!Directory.EnumerateFileSystemEntries(shelf).Any()) Directory.Delete(shelf);
     }
 
+    // For one game on a chosen save: every other save the game sees steps aside, in saves-session\, until Rejoin.
+    // Returns how many stepped aside.
+    public static int Only(string titleDir, string id)
+    {
+        string keep = Resolve(titleDir, id);
+        if (!id.StartsWith(@"saves\")) throw new AppError("bad_path", id);
+        int moved = 0;
+        foreach (var other in List(titleDir).Where(s => s.Active).Select(s => Resolve(titleDir, s.Id)).Where(f => !f.Equals(keep, StringComparison.OrdinalIgnoreCase)))
+        {
+            string spot = Path.Combine(Directory.CreateDirectory(Path.Combine(titleDir, Session)).FullName, Path.GetFileName(other));
+            if (Directory.Exists(spot)) continue;  // what an earlier game left there comes back first (Rejoin)
+            Directory.Move(other, spot);
+            moved++;
+        }
+        return moved;
+    }
+
+    // After that game: each save comes back to its slot. What the game wrote there meanwhile is put aside, as when
+    // a save is given back by hand. Returns how many came back.
+    public static int Rejoin(string titleDir)
+    {
+        string session = Path.Combine(titleDir, Session);
+        if (!Directory.Exists(session)) return 0;
+        string home = Home(titleDir);
+        int back = 0;
+        foreach (var folder in Directory.GetDirectories(session))
+        {
+            string target = Path.Combine(home, Path.GetFileName(folder));
+            if (Directory.Exists(target)) Directory.Move(target, ShelfSpot(titleDir, Path.GetFileName(folder)));
+            Directory.CreateDirectory(home);
+            Directory.Move(folder, target);
+            back++;
+        }
+        if (!Directory.EnumerateFileSystemEntries(session).Any()) Directory.Delete(session);
+        return back;
+    }
+
     // Sends a save to the Recycle Bin, never straight to nothing. False when it was given up.
     public static bool Delete(string titleDir, string id, Func<string, bool> recycle)
     {
@@ -199,7 +236,7 @@ static class Saves
         return copied;
     }
 
-    static void CopyTree(string source, string target)
+    internal static void CopyTree(string source, string target)
     {
         Directory.CreateDirectory(target);
         foreach (var file in Directory.EnumerateFiles(source)) File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: false);
