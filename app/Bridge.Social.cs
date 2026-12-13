@@ -209,7 +209,7 @@ sealed partial class Bridge
             lock (_lock) _social = answer.DeepClone();
             // A hosted game is listed with the address others can reach: the public one once the port is open, else a
             // game VPN's. A plain local address would be of no use to a friend elsewhere.
-            string? address = internet?.PublicAddress is { Length: > 0 } pub ? pub : VpnAddress();
+            string? address = internet?.PublicAddress is { Length: > 0 } pub ? pub : VpnAddress() ?? PublicAddress();
             if (hosting && online.Visibility != "private" && address != null && port != null)
             {
                 Api.Call("serverPublish", new JsonObject
@@ -347,11 +347,17 @@ sealed partial class Bridge
             settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, visibility = o.Visibility },
             session = new { active = _session && Running(), host = o.Host, address = o.Address, port = o.Host ? o.Port : o.JoinPort },
             supported = port?.Def.Online ?? false, installed = port != null && OnlineMod.Installed(port),
-            addresses = LocalAddresses().Select(a => new { a.address, a.network }).ToArray(), listed = _published,
+            // What a distant partner types: the public address, and a game VPN's. A local address is of no use to them.
+            addresses = LocalAddresses().Where(a => a.network != "lan").Select(a => new { a.address, a.network }).ToArray(), listed = _published,
+            publicAddress = _internet?.PublicAddress is { Length: > 0 } opened ? opened : PublicAddress(),
             internet = _internet == null ? null : new { address = _internet.PublicAddress, mapped = _internet.Mapped },
             fake = _fake == null ? null : new { poses = _fake.PosesReceived, host = _fake.HostName },
         };
     }
+
+    // This PC's address on the internet, as Solana's server saw it (IPv4 only: the game listens there).
+    string? PublicAddress() => _home?["ip"]?.GetValue<string>() is { Length: > 0 } ip && System.Net.IPAddress.TryParse(ip, out var parsed)
+        && parsed.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork ? ip : null;
 
     static string? VpnAddress() => LocalAddresses().FirstOrDefault(a => a.network != "lan").address;
 

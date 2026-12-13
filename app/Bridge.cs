@@ -145,6 +145,7 @@ sealed partial class Bridge
                     ChangeMods(action, m);
                     return ModsState();
                 case "saveToggle":
+                case "saveDelete":
                 case "saveImport":
                 case "saveCopy":
                     ChangeSaves(action, m);
@@ -677,6 +678,24 @@ sealed partial class Bridge
             return;
         }
         string id = m["id"]?.GetValue<string>() ?? "";
+        if (action == "saveDelete")
+        {
+            if (!Saves.Delete(title, id, Recycle)) return;
+            Log($"save sent to the Recycle Bin: {profile}\\{id}");
+            // The ports share their saves: left in another port, the same save would come back at the next start.
+            bool shared;
+            List<PortInfo> others;
+            lock (_lock) { shared = _s.SyncSaves; others = _ports.Where(p => !SamePath(p.Folder, port.Folder)).ToList(); }
+            if (!shared || !id.StartsWith(@"saves\")) return;
+            foreach (var other in others)
+            {
+                if (!Ports.Profiles(other).Contains(profile, StringComparer.OrdinalIgnoreCase)) continue;
+                if (Ports.TitleDir(Ports.DataDir(other, profile)) is not { } theirs || SamePath(theirs, title)) continue;
+                foreach (var twin in Saves.List(theirs).Where(x => x.Active && Path.GetFileName(x.Id).Equals(Path.GetFileName(id), StringComparison.OrdinalIgnoreCase)))
+                    if (Saves.Delete(theirs, twin.Id, Recycle)) Log($"save sent to the Recycle Bin: {other.Kind} {profile}\\{twin.Id}");
+            }
+            return;
+        }
         bool active = m["active"]?.GetValue<bool>() == true;
         if (active) Saves.Enable(title, id);
         else Saves.Disable(title, id);

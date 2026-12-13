@@ -506,6 +506,9 @@ static class SelfTest
         Saves.Enable(title, aside);
         list = Saves.List(title);
         Check("given back: it takes the slot, the other goes aside", list.Count == 3 && list.Count(s => s.Active) == 1 && list.All(s => s.Id != aside));
+        string gone = Saves.List(title).First(x => !x.Active).Id;
+        Check("deleted: the save leaves, the others stay", Saves.Delete(title, gone, p => { Directory.Delete(p, true); return true; }) && Saves.List(title) is { Count: 2 } left && left.All(x => x.Id != gone)
+            && Code(() => Saves.Delete(title, @"saves\..\..", _ => true)) == "bad_path" && !Saves.Delete(title, Saves.List(title)[0].Id, _ => false) && Saves.List(title).Count == 2);
         // Kept in step with another data folder: a missing save arrives, an equal one is left, an older one is replaced and kept.
         string twin = Directory.CreateDirectory(Path.Combine(root, "saves-twin", "7952987A")).FullName;
         Check("sync: a save the other folder lacks is copied, then nothing more", Saves.Sync(title, twin) == 1 && Saves.Sync(title, twin) == 0 && Saves.Sync(twin, title) == 0

@@ -276,14 +276,14 @@ function onlinePage() {
   const st = o.settings, live = o.session.active, name = S.account.user?.name;
   const banner = live ? `<div class="card row" style="margin-bottom:14px;border-color:rgba(79,227,164,.45)"><span class="pill live">${t('pill.game')}</span><b class="grow">${o.session.host ? t('on.live.host', o.session.port) : t('on.live.join', esc(o.session.address))}</b>${o.session.host ? `<span class="muted small">${o.listed ? t('on.listed') : st.visibility === 'private' ? '' : t('on.notListed')}</span>` : ''}</div>` : '';
   const seg = ['friends', 'public', 'private'].map(v => `<button class="${st.visibility === v ? 'on' : ''}" data-act="onSet" data-k="visibility" data-v="${v}">${t('on.vis.' + v)}</button>`).join('');
-  const addresses = o.addresses.map(a => `<div class="addr"><code>${esc(a.address)}:${st.port}</code><span class="muted small">${esc(a.network === 'lan' ? t('on.lan') : a.network)}</span></div>`).join('');
-  const net = o.internet ? `<div class="addr"><code>${esc(o.internet.address || '?')}:${st.port}</code><span class="muted small">${t(o.internet.mapped ? 'on.mapped' : 'on.notMapped')}</span></div>` : '';
+  const addresses = o.addresses.map(a => `<div class="addr"><code>${esc(a.address)}:${st.port}</code><span class="muted small">${esc(a.network)}</span></div>`).join('');
+  const net = o.publicAddress ? `<div class="addr"><code>${esc(o.publicAddress)}:${st.port}</code><span class="muted small">${t(!o.internet ? 'on.public' : o.internet.mapped ? 'on.mapped' : 'on.notMapped')}</span></div>` : '';
   const tabs = ['friends', 'public', 'lan', 'favorites', 'history'].map(x => `<button class="${serverTab === x ? 'on' : ''}" data-act="serverTab" data-tab="${x}">${t('on.tab.' + x)}</button>`).join('');
   return `${banner}<div class="two">
     <div class="card form"><h3>${t('on.hostT')}</h3>
       <div class="opt"><label>${t('on.visibility')}</label><div class="seg">${seg}</div></div>
       <div class="set" style="padding:0"><div class="t">${t('on.cheats')}</div>${sw(st.guestCheats, 'onSet', `data-k="guestCheats" data-v="${!st.guestCheats}"`)}</div>
-      <div class="opt"><label>${t('on.myAddresses')}</label>${addresses}${net}
+      <div class="opt"><label>${t('on.myAddresses')}</label>${net}${addresses}
         <div class="row" style="margin-top:6px"><label class="muted small">${t('on.port')}</label><input class="field" id="on-port" data-on="1" inputmode="numeric" style="min-width:0;width:90px" value="${st.port}"><button class="btn small" data-act="internet">${t(o.internet ? 'on.internetClose' : 'on.internet')}</button></div></div>
       <button class="btn primary wide" data-act="host" ${S.task ? 'disabled' : ''}>${ICON.play}${t('on.host')}</button></div>
     <div style="display:grid;gap:14px">
@@ -444,7 +444,7 @@ function savesPage() {
     return `<div class="card save lift ${s.active ? '' : 'off'}">
       <div class="ring"><svg viewBox="0 0 76 76"><circle class="bg" cx="38" cy="38" r="31"/><circle class="fg" cx="38" cy="38" r="31" stroke-dasharray="${C}" stroke-dashoffset="${C * (1 - Math.min(pct, 100) / 100)}"/></svg><b>${s.story == null ? '–' : Math.round(pct) + '%'}</b></div>
       <div class="grow" style="min-width:0;display:grid;gap:5px">
-        <div class="row"><span class="title grow ellipsis" title="${esc(s.title)}">${esc(s.title || t('sav.untitled'))}</span>${sw(s.active, 'saveToggle', `data-profile="${esc(profile)}" data-id="${esc(s.id)}"`, saves.running)}</div>
+        <div class="row"><span class="title grow ellipsis" title="${esc(s.title)}">${esc(s.title || t('sav.untitled'))}</span><button class="btn small icon ghost" data-act="saveDelete" data-profile="${esc(profile)}" data-id="${esc(s.id)}" title="${t('lib.remove')}" aria-label="${t('lib.remove')}" ${saves.running ? 'disabled' : ''}>${ICON.trash}</button>${sw(s.active, 'saveToggle', `data-profile="${esc(profile)}" data-id="${esc(s.id)}"`, saves.running)}</div>
         <div class="row"><span class="tag">${esc(s.slot)}</span>${s.auto ? `<span class="tag cyan">${t('sav.auto')}</span>` : ''}<span class="tag ${s.active ? 'ok' : ''}">${t(s.active ? 'sav.active' : 'sav.aside')}</span>${s.error ? `<span class="tag bad" title="${esc(s.error)}">${t('sav.unreadable')}</span>` : ''}</div>
         <div class="muted small">${esc(fmtDate(s.date))}${played ? ' · ' + played : ''}</div>
         ${s.total == null ? '' : `<div class="small muted">${t('sav.total')} · ${s.total.toLocaleString(language(), { maximumFractionDigits: 1 })} %<div class="bar"><i style="width:${Math.min(s.total, 100)}%"></i></div></div>`}
@@ -452,7 +452,7 @@ function savesPage() {
   };
   return `<svg width="0" height="0" style="position:absolute"><defs><linearGradient id="ringgrad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffb347"/><stop offset=".55" stop-color="#ff5f8f"/><stop offset="1" stop-color="#a24bff"/></linearGradient></defs></svg>
     <div class="set" style="margin-top:6px"><div><div class="t">${t('sav.sync')}</div><div class="d">${t('sav.syncD')}</div></div>${sw(S.syncSaves, 'syncSaves')}</div>
-    <div class="note" style="margin-top:6px">${t('sav.hint')}${saves.running ? ` <b class="why">${t('err.game_running')}</b>` : ''}</div>
+    ${saves.running ? `<div class="note" style="margin-top:6px"><b class="why">${t('err.game_running')}</b></div>` : ''}
     ${saves.profiles.map(pr => `<h2>${esc(profileName(pr.name))} <small>${pr.saves.length}</small>${pr.name === saves.active ? `<span class="tag ok">${ICON.check}${t('sav.used')}</span>` : `<button class="btn small" data-act="useProfile" data-profile="${esc(pr.name)}">${t('sav.use')}</button>`}<span class="grow"></span>
       ${pr.folder ? `<button class="btn small" data-act="saveImport" data-profile="${esc(pr.name)}" ${saves.running ? 'disabled' : ''}>${ICON.plus}${t('sav.import')}</button>` : ''}
       ${pr.folder ? saves.sources.map(x => `<button class="btn small" data-act="saveCopy" data-profile="${esc(pr.name)}" data-from="${esc(x.folder)}" data-fromprofile="${esc(x.profile)}" title="${esc(x.folder)}" ${saves.running ? 'disabled' : ''}>${ICON.down}${t('sav.copy', esc(`${x.kind} ${x.version} · ${profileName(x.profile)}`), x.count)}</button>`).join('') : ''}</h2>
@@ -571,17 +571,22 @@ function chrome() {
 // The trailer behind the home page: carried by the app, silent until asked, shown once it really plays (so that
 // no black frame flashes first), and taken away while the game runs or the window is hidden.
 function trailer() {
-  const box = $('#trailer'), want = page === 'home' && !S.running && !document.hidden;
-  if (want === !!box.firstChild) return;
-  box.classList.remove('on');
-  if (!want) { box.innerHTML = ''; return; }
-  muted = true;
-  // Its first three seconds are a rating card: it starts after them, and comes back there when it ends.
-  box.innerHTML = '<video src="media/trailer.mp4#t=3" autoplay muted playsinline disablepictureinpicture></video>';
-  const video = box.firstChild;
-  video.addEventListener('playing', () => box.classList.add('on'), { once: true });
-  video.addEventListener('ended', () => { video.currentTime = 3; video.play(); });
+  const box = $('#trailer'), want = page === 'home' && !document.hidden;
+  if (!want) { box.classList.remove('on'); box.innerHTML = ''; return; }
+  if (!box.firstChild) {
+    muted = true;
+    // Its first three seconds are a rating card: it starts after them, and comes back there when it ends.
+    box.innerHTML = '<video src="media/trailer.mp4#t=3" muted playsinline disablepictureinpicture></video>';
+    const fresh = box.firstChild;
+    fresh.addEventListener('playing', () => box.classList.add('on'), { once: true });
+    fresh.addEventListener('ended', () => { fresh.currentTime = 3; fresh.play(); });
+  }
+  // While the game runs it only plays when this window is the one in front: the game keeps the graphics card.
+  const video = box.firstChild, play = !S.running || document.hasFocus();
+  if (play === video.paused) play ? video.play().catch(() => { }) : video.pause();
 }
+window.addEventListener('focus', () => { if (S) trailer(); });
+window.addEventListener('blur', () => { if (S) trailer(); });
 document.addEventListener('visibilitychange', () => { if (S) trailer(); });
 
 // What the current page shows of the state: redrawn by the timer only when this changes.
@@ -745,6 +750,12 @@ const ACTIONS = {
   applySettings: async () => {
     const changes = [...pending].map(([id, value]) => { const [file, key] = id.split('|'); return { file, key, value, original: cfg.options.find(o => o.file === file && o.key === key).value }; });
     try { cfg = await call('saveOptions', { changes }); pending.clear(); S = await call('state'); }
+    catch (e) { toast(errorText(e), 'bad'); }
+    render(false);
+  },
+  saveDelete: async d => {
+    if (!await ask({ title: t('sav.deleteT'), text: t('sav.deleteD'), ok: t('lib.remove') })) return;
+    try { saves = await call('saveDelete', { profile: d.profile, id: d.id }); }
     catch (e) { toast(errorText(e), 'bad'); }
     render(false);
   },

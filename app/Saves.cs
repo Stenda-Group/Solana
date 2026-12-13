@@ -142,6 +142,16 @@ static class Saves
         if (!Directory.EnumerateFileSystemEntries(shelf).Any()) Directory.Delete(shelf);
     }
 
+    // Sends a save to the Recycle Bin, never straight to nothing. False when it was given up.
+    public static bool Delete(string titleDir, string id, Func<string, bool> recycle)
+    {
+        string folder = Resolve(titleDir, id);
+        if (!recycle(folder)) return false;
+        string shelf = Path.GetDirectoryName(folder)!;
+        if (!id.StartsWith(@"saves\") && Directory.Exists(shelf) && !Directory.EnumerateFileSystemEntries(shelf).Any()) Directory.Delete(shelf);
+        return true;
+    }
+
     // Copies in every save found under a folder (a port's data folder, a downloaded "saves" folder...).
     // A save whose slot is free becomes active; the others arrive put aside. Returns how many were copied.
     public static int Import(string titleDir, string source)

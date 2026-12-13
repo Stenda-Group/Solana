@@ -32,7 +32,10 @@ sealed class AppSettings
     public List<string> ExtraFolders { get; set; } = new();  // folders the user added by hand
     public string Language { get; set; } = "";               // empty: the system's
     public bool AutoUpdate { get; set; }                     // port updates install themselves
-    public bool SyncSaves { get; set; }                      // the ports keep the same saves (copied before a start and after a stop)
+    // The ports keep the same saves (copied before a start and after a stop, the newer one wins). On unless switched
+    // off; kept under a new name, so that the "false" an earlier build wrote by default does not count as a choice.
+    [System.Text.Json.Serialization.JsonPropertyName("ShareSaves")]
+    public bool SyncSaves { get; set; } = true;
     public string InstallFolder { get; set; } = "";          // where downloaded ports go; asked at the first install
     public Dictionary<string, PortPrefs> Ports { get; set; } = new();
     public OnlineSettings Online { get; set; } = new();      // multiplayer
