@@ -56,9 +56,13 @@ sealed class AppSettings
 
     public void Forget(string folder) => Ports.Remove(Key(folder));
 
+    // Leonida Launcher, Solana's first name, kept the same file one folder over: a PC that had it keeps its ports
+    // and its preferences the first time Solana opens.
+    static string FormerFilePath => Path.Combine(Path.GetDirectoryName(AppFolder) ?? "", "LeonidaLauncher", "settings.json");
+
     public static AppSettings Load()
     {
-        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(FilePath)) ?? new(); } catch { return new(); }
+        try { return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(File.Exists(FilePath) ? FilePath : FormerFilePath)) ?? new(); } catch { return new(); }
     }
 
     public void Save()

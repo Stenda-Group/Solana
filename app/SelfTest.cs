@@ -408,6 +408,27 @@ static class SelfTest
     // The launcher's own update: which release is taken, and the exchange of the two exe files.
     static void OwnUpdate(string root)
     {
+        // A PC that had Leonida Launcher: its settings are taken once, then Solana's own count.
+        string appFolder = AppSettings.AppFolder, former = Path.Combine(root, "former", "LeonidaLauncher");
+        Directory.CreateDirectory(former);
+        File.WriteAllText(Path.Combine(former, "settings.json"), "{\"Folder\":\"C:\\\\Ports\\\\Larp\",\"Language\":\"it\",\"SyncSaves\":false}");
+        AppSettings.AppFolder = Path.Combine(root, "former", "Solana");
+        var taken = AppSettings.Load();
+        taken.Language = "es";
+        taken.Save();
+        Check("settings: Leonida Launcher's are taken the first time, Solana's own afterwards",
+            taken is { Folder: @"C:\Ports\Larp", SyncSaves: true } && AppSettings.Load() is { Language: "es", Folder: @"C:\Ports\Larp" });
+        AppSettings.AppFolder = appFolder;
+
+        // GitHub's answers kept on disk: recent ones spare a question, old ones stand in when GitHub refuses.
+        string kept = Path.Combine(root, "feed.json");
+        File.WriteAllText(kept, "{\"tag_name\":\"v1\"}");
+        bool recent = Catalog.Saved(kept, TimeSpan.FromMinutes(20))?.GetProperty("tag_name").GetString() == "v1";
+        File.SetLastWriteTimeUtc(kept, DateTime.UtcNow.AddHours(-2));
+        bool old = Catalog.Saved(kept, TimeSpan.FromMinutes(20)) == null && Catalog.Saved(kept) != null;
+        File.WriteAllText(kept, "{ not json");
+        Check("feeds: a kept answer is used while recent, as a last resort when old, never when unreadable", recent && old && Catalog.Saved(kept) == null && Catalog.Saved(kept + ".none") == null);
+
         string digest = new string('a', 64);
         System.Text.Json.JsonElement Feed(string version, string url, string? sha, long size = 48_000_000) =>
             System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new { version, url, sha256 = sha, size })).RootElement;

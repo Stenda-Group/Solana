@@ -154,14 +154,43 @@ static class Catalog
 
     public static Offer? Offer(string id, Gpu gpu) => Offers(gpu).offers.FirstOrDefault(o => o.Id == id);
 
+    // What GitHub last answered to a question, kept in the app's folder; within: only if it is that recent.
+    internal static JsonElement? Saved(string file, TimeSpan? within = null)
+    {
+        try
+        {
+            if (!File.Exists(file) || DateTime.UtcNow - File.GetLastWriteTimeUtc(file) > within) return null;
+            using var doc = JsonDocument.Parse(File.ReadAllBytes(file));
+            return doc.RootElement.Clone();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }
+    }
+
+    // GitHub allows 60 questions an hour to an anonymous address: an answer is kept 20 minutes, from one start of
+    // Solana to the next, and when GitHub refuses or is away the last one it gave is used.
     internal static JsonElement Api(string path, int seconds = 30)
+    {
+        string file = Path.Combine(AppSettings.AppFolder, "feeds", Regex.Replace(path, "[^A-Za-z0-9.-]", "_") + ".json");
+        if (Saved(file, TimeSpan.FromMinutes(20)) is { } recent) return recent;
+        try { return Ask(path, seconds, file); }
+        catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException)
+        {
+            if (Saved(file) is { } last) return last;
+            throw;
+        }
+    }
+
+    static JsonElement Ask(string path, int seconds, string file)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/" + path);
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         using var response = Http.Send(request, deadline.Token);
         if (!response.IsSuccessStatusCode) throw new AppError("feed", $"GitHub {(int)response.StatusCode}");
-        using var doc = JsonDocument.Parse(response.Content.ReadAsStream(deadline.Token));
+        byte[] body = response.Content.ReadAsByteArrayAsync(deadline.Token).GetAwaiter().GetResult();
+        using var doc = JsonDocument.Parse(body);
+        try { Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllBytes(file, body); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return doc.RootElement.Clone();
     }
 

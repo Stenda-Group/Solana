@@ -29,12 +29,8 @@ static class ReleaseFeed
 
     public static async Task<Release> LatestAsync(string variant)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/larpcity/larp/releases/latest");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var response = await Http.SendAsync(request);
-        response.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        var root = json.RootElement;
+        // The same question as the catalog's, so the same kept answer: GitHub counts every one of them.
+        var root = await Task.Run(() => Catalog.Api("larpcity/larp/releases/latest"));
         string? tag = root.GetProperty("tag_name").GetString();
         if (!IsStableTag(tag) || root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean())
             throw new AppError("update_feed", "not a stable release");
