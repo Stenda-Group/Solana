@@ -236,6 +236,11 @@ static class SelfTest
         prefs = new PortPrefs { Profile = "data-coop" };
         Game.WriteProfileScript(port, prefs);
         string stock = File.ReadAllText(Path.Combine(port.Folder, @"bin\launch.ps1")), ours = File.ReadAllText(Path.Combine(port.Folder, @"bin\launch-profile.ps1"));
+        Game.WriteProfileScript(port, new PortPrefs().OnCoop());
+        Check("guest: a port with a script starts on the lent save's folder, beside the script",
+            Game.Plan(port, new PortPrefs().OnCoop()).Arguments.Contains(@"bin\launch-profile.ps1") && Game.CoopDir(port) == Path.Combine(port.Folder, "coop-data")
+            && File.ReadAllText(Path.Combine(port.Folder, @"bin\launch-profile.ps1")) == stock.Replace("Join-Path $here 'data'", "Join-Path $here 'coop-data'"));
+        Game.WriteProfileScript(port, prefs);
         Check("another data folder: the same script, only the data folder differs",
             Game.Plan(port, prefs).Arguments.Contains(@"bin\launch-profile.ps1") && ours == stock.Replace("Join-Path $here 'data'", "Join-Path $here 'data-coop'") && ours != stock);
 
@@ -282,6 +287,8 @@ static class SelfTest
         Check("output size: a port without script is told the one chosen, and nothing by default",
             Game.Plan(vodka, new PortPrefs { GameDir = game, Resolution = "2560x1440" }).Env["LARP_RESOLUTION"] == "2560x1440"
             && !Game.Plan(vodka, wanted).Env.ContainsKey("LARP_RESOLUTION") && !Game.Plan(vodka, new PortPrefs { GameDir = game, Resolution = "1x1" }).Env.ContainsKey("LARP_RESOLUTION"));
+        Check("guest: a port without script starts on the lent save's folder",
+            Game.Plan(vodka, new PortPrefs { GameDir = game }.OnCoop()).Env["LARP_DATA_DIR"] == Game.CoopDir(vodka) && !Game.Plan(vodka, wanted).Env.ContainsKey("LARP_DATA_DIR"));
         Check("without mods: a port without script is told so", Game.Plan(vodka, new PortPrefs { GameDir = game, Mods = false }).Env["LARP_NO_MODS"] == "1" && !Game.Plan(vodka, wanted).Env.ContainsKey("LARP_NO_MODS"));
         Check("VODKA fills a wide screen: asked for, or by itself on a screen wider than 16:9",
             Game.Plan(vodka, new PortPrefs { GameDir = game, Ultrawide = true }).Env["LARP_ULTRAWIDE"] == "1"
@@ -579,5 +586,28 @@ static class SelfTest
             alone && Saves.Rejoin(title) == 1 && Saves.List(title) is var after && after.Count(s => s.Active) == 2 && after.Count == known + 1
             && !Directory.Exists(Path.Combine(title, "saves-session")) && Saves.Rejoin(title) == 0 && Code(() => Saves.Only(title, @"saves\..\..")) == "bad_path");
         Check("an id outside the saves is refused", Code(() => Saves.Disable(title, @"..\..\x\SARC0001~ab")) == "bad_path");
+        // Lent to a guest: packed, then unpacked into a data folder of its own, with the guest's settings.
+        byte[] lent = Saves.Pack(title, chosenId);
+        string coop = Directory.CreateDirectory(Path.Combine(root, "coop-data", "7952987A")).FullName;
+        string unpacked = Saves.Unpack(lent, Path.Combine(root, "coop-data", "in"));
+        Saves.Import(coop, unpacked);
+        File.WriteAllText(Path.Combine(title, "settings.ini"), "upscaler = dlss");
+        Saves.BringSettings(title, coop);
+        Check("lent save: it arrives whole in its own folder, readable, with the guest's settings",
+            Saves.List(coop) is [{ Active: true, Error: null } got] && got.Title == Saves.List(title).First(s => s.Id == chosenId).Title
+            && Directory.GetFiles(unpacked, "*", SearchOption.AllDirectories).Length == Directory.GetFiles(keptFolder, "*", SearchOption.AllDirectories).Length
+            && File.ReadAllText(Path.Combine(coop, "settings.ini")) == "upscaler = dlss");
+        byte[] Zip(params string[] names)
+        {
+            using var m = new MemoryStream();
+            using (var z = new System.IO.Compression.ZipArchive(m, System.IO.Compression.ZipArchiveMode.Create, true))
+                foreach (var n in names) { using var w = new StreamWriter(z.CreateEntry(n).Open()); w.Write("x"); }
+            return m.ToArray();
+        }
+        string trap = Path.Combine(root, "coop-trap");
+        Check("lent save: a zip that leaves its folder, holds two saves or is no zip is refused",
+            Code(() => Saves.Unpack(Zip(name + "/../../evil.txt"), trap)) is "bad_save" or "bad_path" && Code(() => Saves.Unpack(Zip("evil.txt"), trap)) == "bad_save"
+            && Code(() => Saves.Unpack(Zip(name + "/a", "SARC0002~" + name.Split('~')[1] + "/b"), trap)) == "bad_save" && Code(() => Saves.Unpack(new byte[] { 1, 2, 3 }, trap)) == "bad_save"
+            && !File.Exists(Path.Combine(root, "evil.txt")));
     }
 }

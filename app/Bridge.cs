@@ -37,7 +37,7 @@ sealed partial class Bridge
         {
             case "scan":
                 var found = Ports.Scan(_s.ExtraFolders.Append(_s.Folder));
-                if (!Ports.GameRunning()) found.ForEach(RejoinSaves);
+                if (!Ports.GameRunning()) found.ForEach(p => { RejoinSaves(p); DropBorrowed(p); });
                 lock (_lock)
                 {
                     _ports = found;
@@ -470,7 +470,8 @@ sealed partial class Bridge
 
     // save: "profile|id" for a game on a chosen save (multiplayer), on its data profile, the profile's other saves
     // aside until the game stops; empty, or a save that is no longer there: the game picks, as usual.
-    void Play(string save = "")
+    // borrowed: as a guest on the save the host lent, in its own data folder (BorrowSave), deleted when the game stops.
+    void Play(string save = "", bool borrowed = false)
     {
         var port = RequirePort();
         var prefs = _s.For(port.Folder);
@@ -480,11 +481,12 @@ sealed partial class Bridge
         string dir = Ports.GameDir(port, prefs);
         if (!Ports.GameDirValid(dir) && port.Def.Launch != "entry") throw new AppError("no_game", dir);
         RejoinSaves(port);
-        var chosen = ChosenSave(port, save);
-        if (chosen is { } c) prefs = prefs.On(c.profile);
+        var chosen = borrowed ? null : ChosenSave(port, save);
+        if (borrowed) prefs = prefs.OnCoop();
+        else if (chosen is { } c) prefs = prefs.On(c.profile);
         string profile = prefs.Profile;
-        Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {profile}");
-        SyncSaves(port, profile, pull: true);
+        Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {(borrowed ? Game.CoopFolder : profile)}");
+        if (!borrowed) SyncSaves(port, profile, pull: true);
         if (chosen is { } only) Log($"save chosen: {only.id} ({Saves.Only(only.title, only.id)} aside)");
         try
         {
@@ -493,10 +495,11 @@ sealed partial class Bridge
                 Log($"exit {code}");
                 if (Ports.GameRunning()) return;
                 RejoinSaves(port);
-                SyncSaves(port, profile, pull: false);
+                if (borrowed) DropBorrowed(port);
+                else SyncSaves(port, profile, pull: false);
             });
         }
-        catch { RejoinSaves(port); throw; }  // the game did not start: the saves put aside for it come back at once
+        catch { RejoinSaves(port); if (borrowed) DropBorrowed(port); throw; }  // the game did not start: all comes back at once
     }
 
     (string profile, string title, string id)? ChosenSave(PortInfo port, string save)
@@ -507,6 +510,59 @@ sealed partial class Bridge
         string profile = save[..bar], id = save[(bar + 1)..];
         if (!Ports.Profiles(port).Contains(profile, StringComparer.OrdinalIgnoreCase) || Ports.TitleDir(Ports.DataDir(port, profile)) is not { } title) return null;
         return Saves.List(title).Any(s => s.Active && s.Id == id) ? (profile, title, id) : null;
+    }
+
+    // Hosting: the save the game starts on (the one chosen, else the most recent of the data folder in use) is left
+    // on Solana's server for who joins. Sent while the game starts; a failure is logged and stops nothing.
+    void LendSave(PortInfo port, string token)
+    {
+        try
+        {
+            var chosen = ChosenSave(port, _s.Online.Save);
+            string? title = chosen?.title ?? Ports.TitleDir(Ports.DataDir(port, _s.For(port.Folder).Profile));
+            string? id = chosen?.id ?? (title == null ? null : Saves.List(title).Where(s => s.Active && s.Error == null).MaxBy(s => s.Date, StringComparer.Ordinal)?.Id);
+            if (title == null || id == null || token.Length == 0) return;
+            byte[] zip = Saves.Pack(title, id);
+            Task.Run(() =>
+            {
+                try { Api.Upload("saveSend", "save", zip, token); Log($"save lent to who joins: {Path.GetFileName(id)} ({zip.Length / 1024} KB)"); }
+                catch (AppError e) { Log("save not lent: " + e.Code); }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError) { Log("save not lent: " + ex.Message); }
+    }
+
+    // Joining: takes the save the host lent and builds the data folder this game starts on, with this player's own
+    // settings. False when the host lent none, or this port cannot start on another folder: the guest's own save then.
+    bool BorrowSave(PortInfo port, string address, string token)
+    {
+        DropBorrowed(port);
+        if (token.Length == 0 || !Game.CanCoopData(port)) return false;
+        try
+        {
+            if (Api.Call("saveTake", new JsonObject { ["address"] = address }, token)["save"]?.GetValue<string>() is not { } lent) { Log("the host lent no save: this PC's own is used"); return false; }
+            string? own = Ports.TitleDir(Ports.DataDir(port, _s.For(port.Folder).Profile));
+            string root = Game.CoopDir(port), title = Directory.CreateDirectory(Path.Combine(root, own == null ? "7952987A" : Path.GetFileName(own))).FullName;
+            string container = Saves.Unpack(Convert.FromBase64String(lent), Path.Combine(root, "in"));
+            Saves.Import(title, container);
+            Directory.Delete(Path.Combine(root, "in"), true);
+            if (own != null) Saves.BringSettings(own, title);
+            Log($"playing on the host's save: {Path.GetFileName(container)} (in {root}, deleted when the game stops)");
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError or FormatException)
+        {
+            Log("the host's save was not taken: " + ex.Message);
+            DropBorrowed(port);
+            return false;
+        }
+    }
+
+    // The folder of a lent save goes when its game has stopped, and wherever that was missed.
+    void DropBorrowed(PortInfo port)
+    {
+        try { if (Directory.Exists(Game.CoopDir(port))) Directory.Delete(Game.CoopDir(port), true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { Log("the lent save's folder was not removed: " + ex.Message); }
     }
 
     // The saves a game on a chosen save put aside come back: when it stops, and wherever that was missed

@@ -286,7 +286,9 @@ sealed partial class Bridge
         string language = _s.Language.Length > 0 ? _s.Language : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
         if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, language); return; }
         OnlineMod.Install(port, _s.Online, name, language);
-        Play(_s.Online.Save);
+        // The two players on one save: the host leaves its own for who joins, the guest starts on it.
+        if (_s.Online.Host) LendSave(port, Token);
+        Play(_s.Online.Save, !_s.Online.Host && BorrowSave(port, $"{_s.Online.Address}:{_s.Online.JoinPort}", Token));
     }
 
     void ApplyOnline(JsonObject m)

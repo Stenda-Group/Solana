@@ -47,6 +47,26 @@ static class Api
         return answer;
     }
 
+    // One file sent as a form (a lent save): the one call that is not JSON.
+    public static void Upload(string action, string field, byte[] file, string token)
+    {
+        using var form = new MultipartFormDataContent { { new StringContent(action), "action" } };
+        var part = new ByteArrayContent(file);
+        part.Headers.ContentType = new("application/zip");
+        form.Add(part, field, field + ".zip");
+        using var request = new HttpRequestMessage(HttpMethod.Post, Endpoint) { Content = form };
+        request.Headers.Authorization = new("Bearer", token);
+        request.Headers.Add("X-Solana-Token", token);
+        try
+        {
+            using var response = Http.Send(request);
+            using var reader = new StreamReader(response.Content.ReadAsStream(), Encoding.UTF8);
+            var answer = JsonNode.Parse(reader.ReadToEnd()) as JsonObject;
+            if (answer?["ok"]?.GetValue<bool>() != true) throw new AppError("api_" + (answer?["code"]?.GetValue<string>() ?? "server"));
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or JsonException) { throw new AppError("offline"); }
+    }
+
     // The session's token is kept in the settings file, readable by this Windows user only (DPAPI).
     public static string Protect(string token) =>
         token.Length == 0 ? "" : Convert.ToBase64String(ProtectedData.Protect(Encoding.UTF8.GetBytes(token), null, DataProtectionScope.CurrentUser));

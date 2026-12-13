@@ -32,13 +32,13 @@ static class Game
         if (port.Script)
         {
             var switches = Ports.ScriptSwitches(port);
-            bool other = OtherProfile(port, prefs);
+            bool other = OtherProfile(port, prefs) || prefs.Coop;
             // Only LarpCity's script is known well enough to be rewritten (another data folder, no mods).
             bool rewrite = port.Def.Profiles && (other || !prefs.Mods);
             string script = rewrite ? ProfileScript : port.Def.Script!;
             string tail = (prefs.SeriesS && switches.Contains("SeriesS") ? " -SeriesS" : "") + (prefs.Intro && switches.Contains("Intro") ? " -Intro" : "");
             return new LaunchPlan(PowerShell, $"-NoProfile -ExecutionPolicy Bypass -File \"{Path.Combine(port.Folder, script)}\"{tail}",
-                port.Folder, new(), $"powershell -NoProfile -ExecutionPolicy Bypass -File {script}{tail}" + (rewrite && other ? $"   [{prefs.Profile}]" : "") + (rewrite && !prefs.Mods ? "   [LARP_NO_MODS=1]" : ""));
+                port.Folder, new(), $"powershell -NoProfile -ExecutionPolicy Bypass -File {script}{tail}" + (rewrite && other ? $"   [{(prefs.Coop ? CoopFolder : prefs.Profile)}]" : "") + (rewrite && !prefs.Mods ? "   [LARP_NO_MODS=1]" : ""));
         }
         string exe = Path.Combine(prefs.GameDir, Ports.GameExe);
         string args = $"run \"{exe}\" --execute" + (prefs.SeriesS ? " --console series-s" : "")
@@ -53,6 +53,7 @@ static class Game
         if (!prefs.Mods) env["LARP_NO_MODS"] = "1";
         if (Ultrawide(port, prefs)) env["LARP_ULTRAWIDE"] = "1";
         if (Resolutions.Contains(prefs.Resolution)) env["LARP_RESOLUTION"] = prefs.Resolution;
+        if (prefs.Coop) env["LARP_DATA_DIR"] = CoopDir(port);
         string unlocker = Path.Combine(home, "mfg", "MFGUnlocker.dll");
         if (prefs.MfgUnlocker && File.Exists(unlocker)) env["LARP_MFG_UNLOCKER"] = unlocker;
         return new LaunchPlan(port.Core, args, home, env, $"{Path.GetFileName(port.Core)} {args}");
@@ -63,6 +64,14 @@ static class Game
     // The output sizes a port without script takes (LarpCity keeps its own list in settings.ini).
     // shortcut: the list written in vodka.exe 0.7.0, whose settings.ini has no such line; to read again when VODKA changes it.
     public static readonly string[] Resolutions = { "3840x2400", "3840x2160", "3440x1440", "2560x1600", "2560x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1280x800", "1280x720" };
+
+    // A guest plays on the save its host lent, in a data folder of its own: the guest's saves are never touched, and
+    // the folder is deleted when the game stops. Beside the script for a port started by one (its script names a
+    // folder there), in Solana's own folder otherwise (LARP_DATA_DIR).
+    // shortcut: LarpCity's family and VODKA only; elsewhere a guest plays on its own save.
+    public const string CoopFolder = "coop-data";
+    public static bool CanCoopData(PortInfo port) => port.Script ? port.Def.Profiles : port.Def.Id == "vodka";
+    public static string CoopDir(PortInfo port) => Path.Combine(port.Script ? port.Folder : AppSettings.AppFolder, CoopFolder);
 
     public static bool ReadsUltrawide(PortInfo port) => port.Kind == "VODKA";
     public static bool WiderThan16By9(int width, int height) => width * 9 > height * 16 * 1.05;
@@ -78,9 +87,9 @@ static class Game
     public static void WriteProfileScript(PortInfo port, PortPrefs prefs)
     {
         string text = File.ReadAllText(port.ScriptPath), ours = text;
-        if (OtherProfile(port, prefs))
+        if (OtherProfile(port, prefs) || prefs.Coop)
         {
-            ours = text.Replace("Join-Path $here 'data'", $"Join-Path $here '{prefs.Profile}'");
+            ours = text.Replace("Join-Path $here 'data'", $"Join-Path $here '{(prefs.Coop ? CoopFolder : prefs.Profile)}'");
             if (ours == text) throw new AppError("no_profile_hook", prefs.Profile);
         }
         if (!prefs.Mods)

@@ -20,6 +20,15 @@ sealed class PortPrefs
         return copy;
     }
 
+    // For one game as a guest: on the data folder that holds the save the host lent (Game.CoopDir). Never remembered.
+    [System.Text.Json.Serialization.JsonIgnore] public bool Coop { get; set; }
+    public PortPrefs OnCoop()
+    {
+        var copy = (PortPrefs)MemberwiseClone();
+        copy.Coop = true;
+        return copy;
+    }
+
     public bool SeriesS { get; set; }
     public bool Intro { get; set; }
     public string Profile { get; set; } = "data";  // the data folder the game starts on (ports started by a script)
