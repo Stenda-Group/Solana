@@ -7,7 +7,11 @@ $dist = Join-Path $root 'dist'
 $work = Join-Path $env:TEMP 'Solana-build'
 # A Solana still open from dist keeps running: its exe steps aside, as for an update (deleted at its next start).
 $exe = Join-Path $dist 'Solana.exe'
-if (Test-Path $exe) { Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue; Move-Item $exe "$exe.old" -Force }
+if (Test-Path $exe) {
+    Remove-Item "$exe.old" -Force -ErrorAction SilentlyContinue
+    # Still there: the open Solana is the one set aside by an earlier build, so this exe is free.
+    if (Test-Path "$exe.old") { Remove-Item $exe -Force } else { Move-Item $exe "$exe.old" -Force }
+}
 dotnet publish (Join-Path $root 'app\Solana.csproj') -c Release -o $dist --artifacts-path $work --nologo -v q
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Get-ChildItem $dist -File | Where-Object Name -ne 'Solana.exe' | Remove-Item -ErrorAction SilentlyContinue
