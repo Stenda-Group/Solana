@@ -273,6 +273,9 @@ static class SelfTest
         Directory.CreateDirectory(Path.Combine(bare, "mfg"));
         File.WriteAllText(Path.Combine(bare, @"mfg\MFGUnlocker.dll"), "");
         Check("delete: the folder the game is in stays", Ports.RemovalBlocker(root, new[] { game }) == "holds_game" && Ports.RemovalBlocker(game, Array.Empty<string>()) == "holds_game");
+        Check("output size: a port without script is told the one chosen, and nothing by default",
+            Game.Plan(vodka, new PortPrefs { GameDir = game, Resolution = "2560x1440" }).Env["LARP_RESOLUTION"] == "2560x1440"
+            && !Game.Plan(vodka, wanted).Env.ContainsKey("LARP_RESOLUTION") && !Game.Plan(vodka, new PortPrefs { GameDir = game, Resolution = "1x1" }).Env.ContainsKey("LARP_RESOLUTION"));
         Check("without mods: a port without script is told so", Game.Plan(vodka, new PortPrefs { GameDir = game, Mods = false }).Env["LARP_NO_MODS"] == "1" && !Game.Plan(vodka, wanted).Env.ContainsKey("LARP_NO_MODS"));
         Check("VODKA fills a wide screen: asked for, or by itself on a screen wider than 16:9",
             Game.Plan(vodka, new PortPrefs { GameDir = game, Ultrawide = true }).Env["LARP_ULTRAWIDE"] == "1"

@@ -52,6 +52,7 @@ static class Game
         if (prefs.FgBackend == "streamline") env["LARP_FG_BACKEND"] = "streamline";
         if (!prefs.Mods) env["LARP_NO_MODS"] = "1";
         if (Ultrawide(port, prefs)) env["LARP_ULTRAWIDE"] = "1";
+        if (Resolutions.Contains(prefs.Resolution)) env["LARP_RESOLUTION"] = prefs.Resolution;
         string unlocker = Path.Combine(home, "mfg", "MFGUnlocker.dll");
         if (prefs.MfgUnlocker && File.Exists(unlocker)) env["LARP_MFG_UNLOCKER"] = unlocker;
         return new LaunchPlan(port.Core, args, home, env, $"{Path.GetFileName(port.Core)} {args}");
@@ -59,6 +60,10 @@ static class Game
 
     // VODKA draws 16:9 between black bars unless told to take the monitor's own shape (its built-in VI-Ultrawide);
     // LarpCity does it by itself.
+    // The output sizes a port without script takes (LarpCity keeps its own list in settings.ini).
+    // shortcut: the list written in vodka.exe 0.7.0, whose settings.ini has no such line; to read again when VODKA changes it.
+    public static readonly string[] Resolutions = { "3840x2400", "3840x2160", "3440x1440", "2560x1600", "2560x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1280x800", "1280x720" };
+
     public static bool ReadsUltrawide(PortInfo port) => port.Kind == "VODKA";
     public static bool WiderThan16By9(int width, int height) => width * 9 > height * 16 * 1.05;
     public static bool Ultrawide(PortInfo port, PortPrefs prefs) =>

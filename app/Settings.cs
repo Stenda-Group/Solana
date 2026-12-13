@@ -26,6 +26,7 @@ sealed class PortPrefs
     // Ports with no launch script keep these here; the others have game-dir.txt and options.ini.
     public string GameDir { get; set; } = "";
     public string StreamBudget { get; set; } = "default";
+    public string Resolution { get; set; } = "default";  // a port without script: its output size (LARP_RESOLUTION)
     public string FgBackend { get; set; } = "ngx";
     public bool MfgUnlocker { get; set; }
     public bool Mods { get; set; } = true;        // the port loads its mods folder

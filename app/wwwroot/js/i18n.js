@@ -123,6 +123,7 @@ const T = {
   "sec.untested": ["Non testés par le portage", "Untested by the port", "No probados por el port", "Non testate dal port", "Не проверены портом"],
   "sec.layer": ["Lus au démarrage", "Read at startup", "Leídos al iniciar", "Lette all’avvio", "Читаются при запуске"],
   "o.frame_rate": ["Cadence visée (images par seconde)", "Target frame rate", "Tasa de fotogramas objetivo", "Frame rate desiderato", "Целевая частота кадров"],
+  "o.resolution": ["Résolution", "Resolution", "Resolución", "Risoluzione", "Разрешение"],
   "o.stream_budget": ["Budget de streaming des textures (Mo)", "Texture streaming budget (MB)", "Presupuesto de streaming de texturas (MB)", "Budget di streaming delle texture (MB)", "Бюджет подгрузки текстур (МБ)"],
   "o.display_mode": ["Fenêtre ou plein écran sans bordure", "Window or borderless full screen", "Ventana o pantalla completa sin bordes", "Finestra o schermo intero senza bordi", "Окно или полный экран без рамки"],
 
