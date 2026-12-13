@@ -566,25 +566,20 @@ function chrome() {
   }
 }
 
-// The trailer behind the home page: streamed from YouTube, silent until asked, shown once it really plays (so that
-// no black box appears without network), and taken away while the game runs or the window is hidden.
+// The trailer behind the home page: carried by the app, silent until asked, shown once it really plays (so that
+// no black frame flashes first), and taken away while the game runs or the window is hidden.
 function trailer() {
   const box = $('#trailer'), want = page === 'home' && !S.running && !document.hidden;
   if (want === !!box.firstChild) return;
   box.classList.remove('on');
   if (!want) { box.innerHTML = ''; return; }
-  const id = /^[\w-]{11}$/.test(S.home?.trailer || '') ? S.home.trailer : 'VQRLujxTm3c';
   muted = true;
-  box.innerHTML = `<iframe src="https://www.youtube-nocookie.com/embed/${id}?autoplay=1&mute=1&controls=0&loop=1&playlist=${id}&rel=0&playsinline=1&enablejsapi=1&iv_load_policy=3&disablekb=1&fs=0" allow="autoplay; encrypted-media" tabindex="-1"></iframe>`;
-  const frame = box.firstChild;
-  // The player tells its state only to a page that said it listens; it is not ready at once, so say it for a while.
-  frame.addEventListener('load', () => { let n = 0; const hello = setInterval(() => { if (!frame.isConnected || ++n > 40) return clearInterval(hello); frame.contentWindow.postMessage('{"event":"listening","id":1,"channel":"widget"}', '*'); }, 500); });
+  // Its first three seconds are a rating card: it starts after them, and comes back there when it ends.
+  box.innerHTML = '<video src="media/trailer.mp4#t=3" autoplay muted playsinline disablepictureinpicture></video>';
+  const video = box.firstChild;
+  video.addEventListener('playing', () => box.classList.add('on'), { once: true });
+  video.addEventListener('ended', () => { video.currentTime = 3; video.play(); });
 }
-window.addEventListener('message', e => {
-  const frame = $('#trailer iframe');
-  if (!frame || e.source !== frame.contentWindow || typeof e.data !== 'string') return;
-  try { if (JSON.parse(e.data)?.info?.playerState === 1) $('#trailer').classList.add('on'); } catch { }
-});
 document.addEventListener('visibilitychange', () => { if (S) trailer(); });
 
 // What the current page shows of the state: redrawn by the timer only when this changes.
@@ -685,7 +680,7 @@ async function modsDo(action, params = {}) {
 
 // ---------- Actions ----------
 const ACTIONS = {
-  sound: () => { muted = !muted; $('#trailer iframe')?.contentWindow.postMessage(JSON.stringify({ event: 'command', func: muted ? 'mute' : 'unMute', args: [] }), '*'); render(false); },
+  sound: () => { muted = !muted; const video = $('#trailer video'); if (video) video.muted = muted; render(false); },
   notes: d => { const f = familyOf(d.id); if (f?.notes) showNotes(`${f.name} ${f.tag}`, f.notes); },
   openRepo: d => call('openRepo', { id: d.id }).catch(e => toast(errorText(e), 'bad')),
   authMode: d => { authMode = d.mode; render(false); },

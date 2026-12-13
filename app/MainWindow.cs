@@ -102,6 +102,7 @@ sealed class MainWindow : Form
         ".svg" => "image/svg+xml",
         ".png" => "image/png",
         ".ico" => "image/x-icon",
+        ".mp4" => "video/mp4",
         _ => "application/octet-stream",
     };
 
@@ -128,6 +129,21 @@ sealed class MainWindow : Form
             string path = Uri.UnescapeDataString(new Uri(e.Request.Uri).AbsolutePath.TrimStart('/'));
             if (path.Length == 0) path = "index.html";
             var stream = Open(path);
+            // A video is asked for in parts (Range), and cannot loop without them: the part asked is answered,
+            // a few megabytes at a time.
+            var range = stream == null ? null : System.Text.RegularExpressions.Regex.Match(e.Request.Headers.Contains("Range") ? e.Request.Headers.GetHeader("Range") : "", @"^bytes=(\d{1,15})-(\d{0,15})$");
+            if (range is { Success: true } && long.Parse(range.Groups[1].Value) is var from && from < stream!.Length)
+            {
+                long to = Math.Min(Math.Min(range.Groups[2].Length > 0 ? long.Parse(range.Groups[2].Value) : long.MaxValue, stream.Length - 1), from + (4 << 20) - 1);
+                if (to < from) to = from;
+                var part = new byte[to - from + 1];
+                stream.Position = from;
+                stream.ReadExactly(part);
+                e.Response = cw.Environment.CreateWebResourceResponse(new MemoryStream(part), 206, "Partial Content",
+                    $"Content-Type: {Mime(path)}\r\nContent-Range: bytes {from}-{to}/{stream.Length}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store");
+                stream.Dispose();
+                return;
+            }
             e.Response = stream == null
                 ? cw.Environment.CreateWebResourceResponse(null, 404, "Not Found", "")
                 : cw.Environment.CreateWebResourceResponse(stream, 200, "OK", $"Content-Type: {Mime(path)}\r\nCache-Control: no-store");
