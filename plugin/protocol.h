@@ -4,7 +4,7 @@
 #include <cstdint>
 
 constexpr uint32_t PROTOCOL_MAGIC = 0x4E4F444C;  // "LDON"
-constexpr uint8_t PROTOCOL_VERSION = 2;
+constexpr uint8_t PROTOCOL_VERSION = 3;
 constexpr uint8_t PACKET_HELLO = 1;    // player name, character and colour, once a second
 constexpr uint8_t PACKET_POSE = 2;     // position and heading, 20 times a second
 constexpr uint8_t PACKET_BYE = 3;      // leaving (the plugin unloads)
@@ -14,7 +14,10 @@ constexpr uint8_t PACKET_CHAT = 6;     // a line typed in the in-game console
 constexpr uint8_t PACKET_STATE = 7;    // weapon in hand and wanted level, 4 times a second
 constexpr uint8_t PACKET_SHOT = 8;     // one shot, and where it went
 constexpr uint8_t PACKET_PUNCH = 9;    // from a host to who asked to join: opens the host's router and firewall to them (no payload)
+constexpr uint8_t PACKET_HIT = 10;     // health lost to a hit on a copy in the sender's game: the receiver's character, or one of its people
+constexpr uint8_t PACKET_WORLD = 11;   // host to guest: the people and vehicles around the guest, 10 times a second
 constexpr uint8_t POSE_IN_VEHICLE = 1;
+constexpr uint8_t POSE_DEAD = 2;       // the player is dead or dying
 constexpr int NAME_MAX = 32;
 constexpr int CHAT_MAX = 96;
 
@@ -52,6 +55,33 @@ struct ShotPacket {
     uint32_t weapon;
     float x, y, z;        // where the shot went (80 m along the camera when nothing is aimed at)
 };
+struct HitPacket {
+    uint32_t amount;      // health lost
+    uint32_t weapon;      // what hit, as far as the sender knows (0: unknown)
+    uint16_t target;      // 0: the receiver's character; else the id of one of the host's people (WorldEntity.id)
+    uint16_t reserved;
+};
+constexpr int WORLD_PER_PACKET = 30;
+struct WorldHeader {
+    uint32_t timeMs;      // host's clock
+    uint8_t count;        // WorldEntity records that follow
+    uint8_t part, parts;  // this packet's place in this round of the list
+    uint8_t reserved;
+};
+struct WorldEntity {
+    uint16_t id;          // the host's number for it, kept while it lives
+    uint8_t kind;         // WORLD_PED or WORLD_VEHICLE
+    uint8_t flags;        // WORLD_* bits
+    uint64_t model;       // 64-bit model key
+    float x, y, z, heading;
+    float pitch, roll;    // vehicles: GET_ENTITY_ROTATION (order 2)
+    uint32_t weapon;      // peds: WEAPONSPEC_* key in hand, 0 bare hands
+    uint16_t vehicle;     // peds: the id of the vehicle it sits in, 0 on foot
+    int8_t seat;          // and its seat (-1 the driver)
+    uint8_t reserved;
+};
+constexpr uint8_t WORLD_PED = 1, WORLD_VEHICLE = 2;
+constexpr uint8_t WORLD_DEAD = 1, WORLD_SHOOTING = 2, WORLD_SIREN = 4;
 struct InfoPacket {
     char name[NAME_MAX];  // the host's name
     uint8_t players;      // in the session, host included
@@ -60,4 +90,5 @@ struct InfoPacket {
 };
 #pragma pack(pop)
 static_assert(sizeof(PacketHeader) == 8 && sizeof(HelloPacket) == 44 && sizeof(PosePacket) == 37 && sizeof(InfoPacket) == 35 && sizeof(ChatPacket) == 96 &&
-              sizeof(StatePacket) == 8 && sizeof(ShotPacket) == 16, "protocol layout");
+              sizeof(StatePacket) == 8 && sizeof(ShotPacket) == 16 && sizeof(HitPacket) == 12 &&
+              sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 44, "protocol layout");

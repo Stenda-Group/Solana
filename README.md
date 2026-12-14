@@ -58,6 +58,10 @@ these ports and is still being tried out.
   routers in between. *Open to the internet* and game VPNs such as Radmin VPN work too.
 - **Tested before you play.** Joining first checks that the host's game answers from your PC, and tells you why
   if it does not, before the game starts.
+- **One world for both.** The host's game decides: the people and traffic around the guest are the host's, so
+  both see the same passer-by, the same car, the same police. Shoot someone and they fall in both games; players
+  can hurt each other too. Far from the host (beyond about 150 m), the guest gets their own town back until they
+  come closer again: a single game only brings to life the streets around its own player.
 - **Both players on the same save.** Every multiplayer game starts on Solana's reference save, a 100 % game,
   for the host and for the guest alike. It is played in a folder of its own: your own saves are never touched.
 - **Your player.** Pick your character (Lucia, Jason or a passer-by) and the colour of your name. The ViceMenu

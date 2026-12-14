@@ -2,7 +2,7 @@
 // Steps: eval:<js> | evalfile:<file.js> | click:<selector> | select:<selector>=<value> | text:<selector> | wait:<ms> | shot:<file.png> | inject:<js> | reload:
 const fs = require('fs');
 (async () => {
-  const targets = await (await fetch('http://127.0.0.1:9333/json')).json();
+  const targets = await (await fetch(`http://127.0.0.1:${process.env.CDP_PORT||9333}/json`)).json();
   const ws = new WebSocket(targets.find(t => t.type === 'page').webSocketDebuggerUrl);
   await new Promise(r => ws.onopen = r);
   let id = 0; const waiting = new Map();

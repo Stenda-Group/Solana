@@ -7,8 +7,8 @@ namespace Solana;
 static class Protocol
 {
     public const uint Magic = 0x4E4F444C;  // "LDON"
-    public const byte Version = 2;
-    public const byte Hello = 1, Pose = 2, Bye = 3, Query = 4, Info = 5, Chat = 6, State = 7, Shot = 8;
+    public const byte Version = 3;
+    public const byte Hello = 1, Pose = 2, Bye = 3, Query = 4, Info = 5, Chat = 6, State = 7, Shot = 8, Punch = 9, Hit = 10, World = 11;
     public const int NameMax = 32, ChatMax = 96;
     const int HeaderSize = 8, PoseSize = 37, HelloSize = NameMax + 12;
     public const ulong Lucia = 0x6B13B6B43F959856, Jason = 0xFBF1DAE41545B75D;  // the game's two leads
