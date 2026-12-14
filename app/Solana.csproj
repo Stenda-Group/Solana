@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Solana</AssemblyName>
     <RootNamespace>Solana</RootNamespace>
-    <Version>0.4.3</Version>
+    <Version>0.4.4</Version>
     <Product>Solana</Product>
     <Description>Launcher and multiplayer for the community PC ports</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
