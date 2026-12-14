@@ -4,3 +4,4 @@ dist/
 *.user
 server/
 build/
+tools/world.jsonl
