@@ -1,0 +1,67 @@
+Solana Source-Available License
+
+Copyright (c) 2026 Stenda Group. All rights reserved.
+
+This repository is published so that anyone can read how Solana works. It is NOT open source: no right is
+granted except those written below. "Solana" here means everything in this repository that is not listed under
+"Third-party components", including the source code, the multiplayer plugin, the interface, the texts and
+translations, the images, the logo and the documentation.
+
+1. What you may do
+
+   a. Read the source code, and view and fork this repository on GitHub, as far as GitHub's Terms of Service
+      allow for a public repository.
+   b. Download the official builds of Solana (the Solana.exe published in this repository's releases or on
+      https://stenda.fr/apps/solana/) and use them, for your own personal and non-commercial use.
+   c. Build Solana from this source for your own private use, to study it or to prepare a contribution, without
+      giving the result to anyone.
+   d. Propose changes through issues and pull requests. By submitting a contribution you allow Stenda Group to
+      use, change and publish it as part of Solana, under any licence, with no payment owed to you.
+
+2. What you may not do without the prior written permission of Stenda Group
+
+   a. Copy, publish, distribute, sell, rent, lend or sublicense Solana or any part of it, changed or not, in
+      source or compiled form, including on another website, store, launcher or mirror.
+   b. Make or publish a modified version, a fork that is offered to others, or any other work based on Solana.
+   c. Reuse Solana's code, plugin, interface, texts, images or design in another product or project.
+   d. Run, offer or connect Solana to a server that imitates or replaces Solana's own services (accounts,
+      friends, the list of games, multiplayer meeting, updates).
+   e. Use the Solana logo or branding (the brand/ folder and the images of the interface) or present a product
+      as coming from, or endorsed by, Stenda Group.
+   f. Remove or change this licence, a copyright notice or a third-party notice.
+   g. Use Solana, its source or its builds to train or improve a machine-learning model.
+
+3. Third-party components
+
+   The following keep their own licences, which apply to them instead of this one:
+
+   - external/vicehook/ and the files built from it in mods/ (ViceHook.dll, ViceMenu.asi): ViceHook, MIT licence,
+     Copyright (c) 2026 Ethan Aldrich (external/vicehook/LICENSE), with the material listed in
+     external/vicehook/NOTICE.md (GTA VI NativeDB under CC BY 4.0, MinHook under the BSD 2-Clause licence).
+   - The ports that Solana installs are downloaded from their authors' own releases and are not part of Solana.
+
+   Grand Theft Auto and GTA VI are trademarks of Take-Two Interactive Software. Solana is not affiliated with
+   or endorsed by Rockstar Games, Take-Two Interactive or the authors of the ports. Solana contains no game code,
+   data or assets, and you need your own game files to use it.
+
+4. No warranty
+
+   Solana is provided "as is", without warranty of any kind, express or implied, including the warranties of
+   merchantability, fitness for a particular purpose and non-infringement. You use it at your own risk, notably
+   with your game files and your saves.
+
+5. Limitation of liability
+
+   To the fullest extent permitted by law, Stenda Group shall not be liable for any claim, damage or loss,
+   direct or indirect, arising from the use of Solana or from the impossibility of using it.
+
+6. End of these rights
+
+   Any use that breaks this licence ends, automatically and at once, every right it grants you. You must then
+   stop using Solana and delete every copy you made.
+
+7. Applicable law
+
+   This licence is governed by French law. Any dispute falls under the jurisdiction of the French courts.
+
+For any permission not granted here, open an issue in this repository to get in touch.
