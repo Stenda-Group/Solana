@@ -1,11 +1,11 @@
-// LeonidaOnline: two-player co-op for GTA VI (Xbox Series build 1.0.2.1) under larp and its forks.
+// SolanaOnline: two-player co-op for GTA VI (Xbox Series build 1.0.2.1) under larp and its forks.
 //
 // ViceHook plugin (.asi). Step 1: each game sends its player's position and heading to the other over
 // direct UDP (no third-party server); on the other side a ped follows them, smoothed, with the player's
 // name above its head. F6 opens a console: chat with the partner, and a few commands.
 //
-// Settings: LeonidaOnline.ini beside LeonidaOnline.asi (written by LeonidaOnline.exe), or the file named by
-// the LEONIDA_INI environment variable (two instances on one PC). Log: LeonidaOnline.log beside the .ini.
+// Settings: SolanaOnline.ini beside SolanaOnline.asi (written by Solana), or the file named by
+// the SOLANA_INI environment variable (two instances on one PC). Log: Solana.log beside the .ini.
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
@@ -74,7 +74,7 @@ void logf(const char* fmt, ...) {
     SYSTEMTIME t;
     GetLocalTime(&t);
     std::lock_guard<std::mutex> l(g_logLock);
-    FILE* f = _wfopen((g_dir + L"\\LeonidaOnline.log").c_str(), L"a");
+    FILE* f = _wfopen((g_dir + L"\\Solana.log").c_str(), L"a");
     if (!f) return;
     fprintf(f, "%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, line);
     fclose(f);
@@ -93,13 +93,13 @@ std::string readString(const std::wstring& ini, const wchar_t* key, const char* 
 void loadSettings() {
     wchar_t path[MAX_PATH];
     std::wstring ini;
-    DWORD n = GetEnvironmentVariableW(L"LEONIDA_INI", path, MAX_PATH);
+    DWORD n = GetEnvironmentVariableW(L"SOLANA_INI", path, MAX_PATH);
     if (n > 0 && n < MAX_PATH) {
         ini = path;
     } else {
         GetModuleFileNameW(g_module, path, MAX_PATH);
         ini = path;
-        ini = ini.substr(0, ini.find_last_of(L"\\/")) + L"\\LeonidaOnline.ini";
+        ini = ini.substr(0, ini.find_last_of(L"\\/")) + L"\\SolanaOnline.ini";
     }
     g_dir = ini.substr(0, ini.find_last_of(L"\\/"));
 
@@ -261,8 +261,8 @@ void answerQuery(const sockaddr_in& to, uint16_t seq) {
 }
 
 // ---------------------------------------------------------------------------
-// Meeting through home routers, with no port to open (rendezvous.h). The app reads LeonidaOnline.net, written
-// here: this socket's public address and whether the partner is there. For a host it writes LeonidaOnline.peer:
+// Meeting through home routers, with no port to open (rendezvous.h). The app reads SolanaOnline.net, written
+// here: this socket's public address and whether the partner is there. For a host it writes SolanaOnline.peer:
 // the public address of who asked to join. A packet sent there opens this side's router and firewall to them.
 // shortcut: routers that give each destination another port (some mobile links) are not passed, open the port then.
 // ---------------------------------------------------------------------------
@@ -306,14 +306,14 @@ void rendezvousTick() {
         g_nextFiles = t + 1000;
         std::string now = "public=" + g_public + "\npartner=" + (linked ? "1" : "0") + "\n";
         if (now != g_written)
-            if (FILE* f = _wfopen((g_dir + L"\\LeonidaOnline.net").c_str(), L"w")) {
+            if (FILE* f = _wfopen((g_dir + L"\\SolanaOnline.net").c_str(), L"w")) {
                 fputs(now.c_str(), f);
                 fclose(f);
                 g_written = now;
             }
         if (S.host) {
             char text[64] = "";
-            if (FILE* f = _wfopen((g_dir + L"\\LeonidaOnline.peer").c_str(), L"r")) {
+            if (FILE* f = _wfopen((g_dir + L"\\SolanaOnline.peer").c_str(), L"r")) {
                 fgets(text, sizeof(text), f);
                 fclose(f);
             }
@@ -1186,14 +1186,14 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;
         loadSettings();
-        _wremove((g_dir + L"\\LeonidaOnline.net").c_str());  // the last game's: the app must not read it as this one's
+        _wremove((g_dir + L"\\SolanaOnline.net").c_str());  // the last game's: the app must not read it as this one's
         if (openNetwork()) {
             g_running = true;
             // CreateThread, not std::thread: the CRT pins the DLL for as long as its thread runs, so a hot reload
             // never unloaded the old copy and the new one found the port taken.
             g_thread = CreateThread(nullptr, 0, receiveThread, nullptr, 0, nullptr);
         } else {
-            logf("network closed: LeonidaOnline will talk to nobody");
+            logf("network closed: SolanaOnline will talk to nobody");
         }
         scriptRegister(module, scriptMain);
         keyboardHandlerRegister(onKey);

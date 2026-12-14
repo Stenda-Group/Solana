@@ -27,7 +27,7 @@ sealed partial class Bridge
     public Func<string, bool> Recycle = _ => false;                    // a folder or a file to the Recycle Bin; false when given up
     public Func<string, string[]?> PickFiles = _ => null;              // mods to add (.dll, .asi); the dialog's title
 
-    static string LogFile => Path.Combine(AppSettings.AppFolder, "launcher.log");
+    static string LogFile => Path.Combine(AppSettings.AppFolder, "Solana.log");
 
     public object? Handle(string action, JsonObject m)
     {

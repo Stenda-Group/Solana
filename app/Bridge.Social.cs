@@ -112,6 +112,14 @@ sealed partial class Bridge
                 lock (_lock) { ApplyOnline(m); _s.Online.Host = true; OnlinePlay(); }
                 Beat();
                 break;
+            case "connTest":
+                {
+                    var (testAddress, testPort) = ParseAddress(Text("address"), m["port"]?.GetValue<int>() ?? 27350);
+                    var r = ConnectionTest.Run(testAddress, testPort, Token, Log);
+                    result = new { ok = r.Ok, why = r.Why, ping = r.Ping, name = r.Name };
+                    return true;
+                }
+            case "sendLogs": SendLogs(); break;
             case "connect":
                 lock (_lock)
                 {
@@ -261,6 +269,37 @@ sealed partial class Bridge
         finally { Monitor.Exit(_meetLock); }
     }
     readonly object _meetLock = new();
+
+    // "Send my logs": the end of Solana's log, of the multiplayer mod's and of the game's, to Solana's team (by e-mail,
+    // from the server): a failed game is understood without asking the player for files.
+    void SendLogs()
+    {
+        string token = Token;
+        if (token.Length == 0) throw new AppError("api_auth");
+        PortInfo? port;
+        lock (_lock) port = _sessionPort ?? Selected();
+        var logs = new JsonObject { ["solana"] = Tail(LogFile, 60000) };
+        if (port != null)
+        {
+            logs["multiplayer"] = Tail(OnlineMod.LogFile(port), 60000);
+            logs["game"] = Tail(Path.Combine(port.Folder, @"logs\play.log"), 30000);
+        }
+        Api.Call("logSend", new JsonObject { ["version"] = Version, ["port"] = port == null ? "" : $"{port.Kind} {port.Version}", ["logs"] = logs }, token);
+        Log("logs sent to Solana's team");
+    }
+
+    // The last max bytes of a file another program may be writing; empty when it is not there.
+    static string Tail(string file, int max)
+    {
+        try
+        {
+            using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            if (stream.Length > max) stream.Seek(-max, SeekOrigin.End);
+            using var reader = new StreamReader(stream);
+            return reader.ReadToEnd();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
 
     object AccountState() => new
     {

@@ -32,15 +32,23 @@ sealed class OnlineSettings
 
 // The multiplayer mod: its files travel inside the exe and are put into the port's mods folder for a multiplayer
 // game. ViceHook.dll and ViceMenu.asi are also used by other mods: Solana writes them, and never deletes them.
-// shortcut: the mod's files still carry its first name (LeonidaOnline.asi, LeonidaOnline.ini), rename them with
-// the plugin's next build.
 static class OnlineMod
 {
-    public static readonly string[] ModFiles = { "ViceHook.dll", "LeonidaOnline.asi", "ViceMenu.asi" };
-    const string Plugin = "LeonidaOnline.asi", Ini = "LeonidaOnline.ini", Off = ".off";  // ".off": not loaded, as on the Mods page
+    public static readonly string[] ModFiles = { "ViceHook.dll", "SolanaOnline.asi", "ViceMenu.asi" };
+    const string Plugin = "SolanaOnline.asi", Ini = "SolanaOnline.ini", Off = ".off";  // ".off": not loaded, as on the Mods page
     // Written by the plugin: its game's public address and whether the partner is there. Written for a hosting
     // plugin: the public address of who asks to join (plugin\rendezvous.h).
-    const string Net = "LeonidaOnline.net", Peer = "LeonidaOnline.peer";
+    const string Net = "SolanaOnline.net", Peer = "SolanaOnline.peer";
+    // The mod's first name, up to Solana 0.1.8: left in a port, it would be loaded beside SolanaOnline.asi.
+    static readonly string[] OldFiles = { "LeonidaOnline.asi", "LeonidaOnline.asi.off", "LeonidaOnline.ini", "LeonidaOnline.net", "LeonidaOnline.peer" };
+
+    // What the plugin writes as it plays: the first thing to read when a multiplayer game fails.
+    public static string LogFile(PortInfo port) => Path.Combine(Ports.ModsDir(port), "Solana.log");
+
+    static void DropOld(string mods)
+    {
+        foreach (var f in OldFiles) File.Delete(Path.Combine(mods, f));
+    }
 
     public static (string address, bool partner) ReadNet(PortInfo port) => ParseNet(ReadShared(Path.Combine(Ports.ModsDir(port), Net)));
 
@@ -91,11 +99,16 @@ static class OnlineMod
             File.Delete(target + Off);
         }
         foreach (var f in new[] { Net, Peer }) File.Delete(Path.Combine(mods, f));  // the last game's
+        DropOld(mods);
         WriteIni(port, s, name, language);
     }
 
     // A solo game: only the multiplayer plugin steps aside, what it shares with other mods stays.
-    public static void Rest(PortInfo port) => SwitchOff(Path.Combine(Ports.ModsDir(port), Plugin));
+    public static void Rest(PortInfo port)
+    {
+        SwitchOff(Path.Combine(Ports.ModsDir(port), Plugin));
+        if (Directory.Exists(Ports.ModsDir(port))) DropOld(Ports.ModsDir(port));
+    }
 
     static void SwitchOff(string file)
     {
@@ -124,6 +137,6 @@ static class OnlineMod
 
     public static void Uninstall(PortInfo port)
     {
-        foreach (var f in new[] { Plugin, Plugin + Off, Ini, Net, Peer }) File.Delete(Path.Combine(Ports.ModsDir(port), f));
+        foreach (var f in new[] { Plugin, Plugin + Off, Ini, Net, Peer }.Concat(OldFiles)) File.Delete(Path.Combine(Ports.ModsDir(port), f));
     }
 }

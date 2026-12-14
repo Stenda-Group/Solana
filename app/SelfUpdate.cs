@@ -92,7 +92,7 @@ static class SelfUpdate
         try
         {
             Directory.CreateDirectory(AppSettings.AppFolder);
-            File.AppendAllText(Path.Combine(AppSettings.AppFolder, "launcher.log"), $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}  launcher: {text}{Environment.NewLine}");
+            File.AppendAllText(Path.Combine(AppSettings.AppFolder, "Solana.log"), $"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss zzz}  launcher: {text}{Environment.NewLine}");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }

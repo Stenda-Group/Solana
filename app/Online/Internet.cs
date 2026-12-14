@@ -22,7 +22,7 @@ static class Internet
             string? local = LocalAddress();
             if (mappings != null && local != null)
             {
-                dynamic mapping = mappings.Add(port, "UDP", port, local, true, "LeonidaOnline");
+                dynamic mapping = mappings.Add(port, "UDP", port, local, true, "Solana");
                 address = (string)mapping.ExternalIPAddress;
                 mapped = true;
             }

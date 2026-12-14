@@ -295,7 +295,8 @@ function onlinePage() {
         <div class="opt"><label>${t('on.look')}</label><div class="chips">${MODELS.map(([k, l]) => `<button class="${k.toLowerCase() === st.character.toLowerCase() ? 'on' : ''}" data-act="onSet" data-k="character" data-v="${k}">${t(l)}</button>`).join('')}</div></div>
         <div class="opt"><label>${t('on.color')}</label><div class="swatches">${COLORS.map(c => `<button class="${c === st.color ? 'on' : ''}" style="background:#${c.slice(2, 8)}" data-act="onSet" data-k="color" data-v="${c}" aria-label="${c}"></button>`).join('')}</div></div>
         <div class="set" style="padding:0"><div class="t">${t('on.vicemenu')}</div>${sw(st.viceMenu, 'onSet', `data-k="viceMenu" data-v="${!st.viceMenu}"`)}</div>
-        ${o.installed && !S.running ? `<div><button class="btn small ghost" data-act="onlineRemove">${ICON.trash}${t('on.remove')}</button></div>` : ''}</div>
+        ${o.installed && !S.running ? `<div><button class="btn small ghost" data-act="onlineRemove">${ICON.trash}${t('on.remove')}</button></div>` : ''}
+        ${S.account.user ? `<div><button class="btn small ghost" data-act="sendLogs">${t('on.sendLogs')}</button></div>` : ''}</div>
     </div></div>
     <h2>${t('on.servers')}<span class="grow"></span><button class="btn small" data-act="serverTab" data-tab="${serverTab}">${ICON.refresh}${t('lib.rescan')}</button></h2>
     <div class="subnav">${tabs}</div><div class="card" style="padding:8px">${serverRows()}</div>`;
@@ -699,7 +700,16 @@ const ACTIONS = {
   // One multiplayer setting changed by a click: kept at once, with what is being typed beside it.
   onSet: d => act('onlineSave', { settings: onSet({ [d.k]: d.v === 'true' ? true : d.v === 'false' ? false : d.v }) }),
   host: () => act('host', { settings: onSet() }),
-  connect: async d => { if (await act('connect', { settings: onSet(), address: d.port ? `${d.address}:${d.port}` : d.address, name: d.name || '' })) { page = 'online'; render(false); } },
+  // The connection is tried first: a game that cannot be reached is said before the game starts, not after.
+  connect: async d => {
+    const address = d.port ? `${d.address}:${d.port}` : d.address;
+    toast(t('on.testing'));
+    const r = await call('connTest', { address }).catch(() => null);
+    if (r && !r.ok && !await ask({ title: t('on.testFail'), text: t('on.test_' + r.why), ok: t('on.joinAnyway') })) return;
+    if (r?.ok) toast(t('on.testOk', r.ping), 'ok');
+    if (await act('connect', { settings: onSet(), address, name: d.name || '' })) { page = 'online'; render(false); }
+  },
+  sendLogs: async () => { if (await ask({ title: t('on.sendLogs'), text: t('on.sendLogsText'), ok: t('on.send') })) act('sendLogs', {}, t('on.logsSent')); },
   internet: () => act('internet'),
   onlineRemove: () => act('onlineRemove'),
   serverTab: d => loadServers(d.tab),

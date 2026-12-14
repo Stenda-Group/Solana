@@ -1,4 +1,4 @@
-// LeonidaOnline: UDP packet format (little-endian, packed).
+// SolanaOnline: UDP packet format (little-endian, packed).
 // The same format is written in app/Protocol.cs: change both together.
 #pragma once
 #include <cstdint>
