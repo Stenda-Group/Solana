@@ -296,7 +296,8 @@ function onlinePage() {
         <div class="opt"><label>${t('on.color')}</label><div class="swatches">${COLORS.map(c => `<button class="${c === st.color ? 'on' : ''}" style="background:#${c.slice(2, 8)}" data-act="onSet" data-k="color" data-v="${c}" aria-label="${c}"></button>`).join('')}</div></div>
         <div class="set" style="padding:0"><div class="t">${t('on.vicemenu')}</div>${sw(st.viceMenu, 'onSet', `data-k="viceMenu" data-v="${!st.viceMenu}"`)}</div>
         ${o.installed && !S.running ? `<div><button class="btn small ghost" data-act="onlineRemove">${ICON.trash}${t('on.remove')}</button></div>` : ''}
-        ${S.account.user ? `<div><button class="btn small ghost" data-act="sendLogs">${t('on.sendLogs')}</button></div>` : ''}</div>
+        ${S.account.user ? `<div class="set" style="padding:0"><div class="t">${t('on.share')}<div class="muted small">${t('on.shareText')}</div></div>${sw(st.shareSession, 'onSet', `data-k="shareSession" data-v="${!st.shareSession}"`)}</div>
+        <div><button class="btn small ghost" data-act="sendLogs">${t('on.sendLogs')}</button></div>` : ''}</div>
     </div></div>
     <h2>${t('on.servers')}<span class="grow"></span><button class="btn small" data-act="serverTab" data-tab="${serverTab}">${ICON.refresh}${t('lib.rescan')}</button></h2>
     <div class="subnav">${tabs}</div><div class="card" style="padding:8px">${serverRows()}</div>`;

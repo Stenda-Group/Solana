@@ -37,6 +37,7 @@ static class SelfTest
             Archives(root);
             Families(root);
             Multiplayer(port, root);
+            Check("session log: addresses masked", SessionLog.Mask("E 1 partner arrived from 86.247.12.3:27350, v1.2.3") == "E 1 partner arrived from x.x.x.x:27350, v1.2.3");
             OwnUpdate(root);
             if (real != null) SavesOn(real, root);
             if (Environment.GetEnvironmentVariable("SOLANA_TEST_NET") == "1") Network(root);

@@ -6,3 +6,4 @@ server/
 build/
 tools/world.jsonl
 tools/police.jsonl
+tools/fake_session.log

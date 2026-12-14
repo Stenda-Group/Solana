@@ -219,6 +219,11 @@ sealed partial class Bridge
             lock (_lock) _social = answer.DeepClone();
             if (hosting && port != null && Publish(port, online, internet, token) != null) _published = true;
             else if (_published) { _published = false; Api.Call("serverClose", null, token); }
+            PortInfo? played;
+            lock (_lock) played = _sessionPort;
+            if (online.ShareSession && played != null)
+                try { SessionLog.Send(played, token, running, Version); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or AppError) { }  // the next beat sends it
         }
         catch (AppError e) when (e.Code == "api_auth") { SignOut(); }
         catch (AppError) { }
@@ -340,6 +345,7 @@ sealed partial class Bridge
         o.Color = Hex(r["color"]?.GetValue<string>()) ?? o.Color;
         o.ViceMenu = r["viceMenu"]?.GetValue<bool>() ?? o.ViceMenu;
         o.GuestCheats = r["guestCheats"]?.GetValue<bool>() ?? o.GuestCheats;
+        o.ShareSession = r["shareSession"]?.GetValue<bool>() ?? o.ShareSession;
         if (r["visibility"]?.GetValue<string>() is "friends" or "public" or "private") o.Visibility = r["visibility"]!.GetValue<string>();
     }
 
@@ -424,7 +430,7 @@ sealed partial class Bridge
         var o = _s.Online;
         return new
         {
-            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, visibility = o.Visibility },
+            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, shareSession = o.ShareSession, visibility = o.Visibility },
             session = new { active = _session && Running(), host = o.Host, address = o.Address, port = o.Host ? o.Port : o.JoinPort },
             supported = port?.Def.Online ?? false, installed = port != null && OnlineMod.Installed(port),
             // What a distant partner types: the public address, and a game VPN's. A local address is of no use to them.

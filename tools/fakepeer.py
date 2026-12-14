@@ -9,11 +9,15 @@
 #   wanted=N (guest ou host) : le faux partenaire est recherché au niveau N ; en host, il relève les policiers
 #   que l'invité lui envoie (listes WORLD de l'invité)
 #   py fakepeer.py host SECONDS          : écoute 127.0.0.1:27351, rejoue world.jsonl vers l'invité, note ses HIT
-import json, math, socket, struct, sys, time
+#   lossy (guest) : perd une pose sur dix ; le guest répond aux pings et écrit son journal de partie dans
+#   fake_session.log, au format de SolanaSession.log (pour essayer net_report.php avec deux côtés)
+import json, math, random, socket, struct, sys, time
 
 MAGIC, VER = 0x4E4F444C, 4
 WANTED = 0  # wanted=N sur la ligne de commande : le faux partenaire se dit recherché
-HELLO, POSE, BYE, STATE, HIT, WORLD = 1, 2, 3, 7, 10, 11
+HELLO, POSE, BYE, STATE, HIT, WORLD, PING = 1, 2, 3, 7, 10, 11, 12
+PING_S = struct.Struct('<IIIIQ')
+def wall(): return int(time.time() * 1000)
 LUCIA = 0x6B13B6B43F959856
 ENT = struct.Struct('<HBBQffffffIHbB')
 here = __import__('os').path.dirname(__import__('os').path.abspath(__file__))
@@ -48,8 +52,20 @@ def guest(seconds, opts):
     end = time.monotonic() + seconds
     nxt = {'hello': 0, 'pose': 0, 'state': 0}
     lists = 0; records = 0; hit_sent = False; ids = {}
+    png = {'sent': 0, 'at': 0.0, 'session': 0, 'rtt': -1, 'clock': 0, 'rx': 0, 'next': 0.0}
+    slog = open(__import__('os').path.join(here, 'fake_session.log'), 'w')
     while time.monotonic() < end:
         t = time.monotonic()
+        if t >= png['next']:
+            png['next'] = t + 1
+            hold = int((t - png['at']) * 1000) if png['sent'] else 0
+            s.sendto(pkt(PING, PING_S.pack(wall() & 0xFFFFFFFF, png['sent'], hold, 0, png['session'])), host)
+            if png['session']:
+                if slog.tell() == 0: slog.write('# session %016x role guest\n' % png['session'])
+                slog.write('S %d {"rtt":%d,"clock":%d,"rx":%d,"lost":0,"late":0,"gap":0,"jit":0,"fps":60,"held":0,"snaps":0,"copies":%d,"world":0,"hitsOut":0,"hitsIn":%d,"dist":2,"car":0,"wanted":%d,"theirs":0,"shared":0,"body":1}\n'
+                           % (wall(), png['rtt'], png['clock'], png['rx'], len(ids), hits_in, WANTED))
+                slog.flush()
+            png['rx'] = 0
         if t >= nxt['hello']: s.sendto(hello(), host); nxt['hello'] = t + 1
         if t >= nxt['state']: s.sendto(state(), host); nxt['state'] = t + 0.25
         if pos and t >= nxt['pose']:
@@ -61,7 +77,8 @@ def guest(seconds, opts):
             elif 'ride' in opts:
                 s.sendto(pose(pos[0], pos[1], pos[2], pos[3], 4 | ((0 + 2) << 4)), host)
             else:
-                s.sendto(pose(pos[0] + 2.5, pos[1], pos[2], pos[3]), host)
+                p = pose(pos[0] + 2.5, pos[1], pos[2], pos[3])
+                if 'lossy' not in opts or random.random() >= 0.1: s.sendto(p, host)
             nxt['pose'] = t + 0.05
         if 'police' in opts:
             if not hasattr(guest, 'pol'): guest.pol = [json.loads(l) for l in open(police_path)]; guest.pi = 0; guest.pb = (t, guest.pol[0]['t'])
@@ -88,7 +105,17 @@ def guest(seconds, opts):
         magic, ver, kind, _ = struct.unpack_from('<IBBH', data)
         if magic != MAGIC: continue
         if ver != VER: print('version', ver); continue
-        if kind == POSE:
+        png['rx'] += 1
+        if kind == PING:
+            sent, echo, hold, _, session = PING_S.unpack_from(data, 8)
+            if echo:
+                rtt = ((wall() & 0xFFFFFFFF) - echo - hold) & 0xFFFFFFFF
+                if rtt < 10000: png['rtt'] = rtt; png['clock'] = ((sent + rtt // 2 - (wall() & 0xFFFFFFFF) + 2**31) % 2**32) - 2**31
+            if session and session != png['session']:
+                png['session'] = session; print('session %016x' % session)
+                slog.seek(0); slog.truncate()
+            png['sent'] = sent; png['at'] = time.monotonic()
+        elif kind == POSE:
             _, x, y, z, h = struct.unpack_from('<Iffff', data, 8); pos = (x, y, z, h)
         elif kind == HIT:
             hits_in += 1
@@ -99,7 +126,8 @@ def guest(seconds, opts):
             for e in ents: ids[e[0]] = e
             out.write(json.dumps({'t': tm, 'part': part, 'parts': parts, 'ents': ents, 'host': pos}) + '\n')
     s.sendto(pkt(BYE), host)
-    print('HIT received', hits_in)
+    slog.write('E %d partner left (fake guest closing)\n' % wall()); slog.close()
+    print('HIT received', hits_in, '- last rtt', png['rtt'], 'clock', png['clock'])
     peds = [e for e in ids.values() if e[1] == 1]; vehs = [e for e in ids.values() if e[1] == 2]
     print('lists %d, records %d, distinct peds %d (dead %d, seated %d), vehicles %d' % (
         lists, records, len(peds), sum(1 for e in peds if e[2] & 1), sum(1 for e in peds if e[11]), len(vehs)))

@@ -26,6 +26,7 @@ sealed class OnlineSettings
     public bool ViceMenu { get; set; }
     public bool GuestCheats { get; set; }              // when hosting: the partner may open ViceMenu
     public string Visibility { get; set; } = "friends"; // who sees a hosted game in Solana: friends, public, private
+    public bool ShareSession { get; set; }             // "Help improve multiplayer": the session logs go to Solana's server (SessionLog)
     public List<SavedServer> Favorites { get; set; } = new();
     public List<SavedServer> History { get; set; } = new();
 }

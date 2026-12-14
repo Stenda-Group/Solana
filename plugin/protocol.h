@@ -15,6 +15,7 @@ constexpr uint8_t PACKET_STATE = 7;    // weapon in hand and wanted level, 4 tim
 constexpr uint8_t PACKET_SHOT = 8;     // one shot, and where it went
 constexpr uint8_t PACKET_PUNCH = 9;    // from a host to who asked to join: opens the host's router and firewall to them (no payload)
 constexpr uint8_t PACKET_HIT = 10;     // health lost to a hit on a copy in the sender's game: the receiver's character, or one of its people
+constexpr uint8_t PACKET_PING = 12;    // once a second both ways: round trip, the two clocks, the game's id for the session logs
 constexpr uint8_t PACKET_WORLD = 11;   // host to guest: the people and vehicles around the guest, 10 times a second
 constexpr uint8_t POSE_IN_VEHICLE = 1;
 constexpr uint8_t POSE_DEAD = 2;       // the player is dead or dying
@@ -85,6 +86,14 @@ struct WorldEntity {
     uint8_t reserved;
 };
 constexpr uint8_t WORLD_PED = 1, WORLD_VEHICLE = 2;
+// Ignored by a 0.4.0 plugin (an unknown type), so it needs no new protocol version.
+struct PingPacket {
+    uint32_t sent;     // the sender's wall clock, ms (low 32 bits of Unix time in ms)
+    uint32_t echo;     // the last "sent" it received from us, 0 before any
+    uint32_t hold;     // ms between receiving that one and sending this
+    uint32_t reserved;
+    uint64_t session;  // the game's id, drawn by the host: the logs of both PCs are filed under it
+};
 constexpr uint8_t WORLD_DEAD = 1, WORLD_SHOOTING = 2, WORLD_SIREN = 4;
 constexpr uint8_t WORLD_AT_SENDER = 8;     // fighting the sender's own player
 constexpr uint8_t WORLD_AT_RECEIVER = 16;  // fighting the receiver's character (its body in the sender's game)
@@ -98,4 +107,4 @@ struct InfoPacket {
 #pragma pack(pop)
 static_assert(sizeof(PacketHeader) == 8 && sizeof(HelloPacket) == 44 && sizeof(PosePacket) == 37 && sizeof(InfoPacket) == 35 && sizeof(ChatPacket) == 96 &&
               sizeof(StatePacket) == 8 && sizeof(ShotPacket) == 16 && sizeof(HitPacket) == 12 &&
-              sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 44, "protocol layout");
+              sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 44 && sizeof(PingPacket) == 24, "protocol layout");

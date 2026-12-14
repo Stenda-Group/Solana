@@ -66,6 +66,58 @@ void consolePrint(std::string text, uint32_t color) {
     while (g_lines.size() > 80) g_lines.pop_front();
 }
 
+// ---------------------------------------------------------------------------
+// The session log: SolanaSession.log, one per game played together, for the app to send to Solana's server when
+// the player agreed ("Help improve multiplayer"). Its first line names the game (an id drawn by the host, the same
+// on both PCs) and this PC's role; then "S <wall ms> {...}" once a second (network and frame measures) and
+// "E <wall ms> text" for each line of the log. Wall clock: the two PCs' files are lined up by it, corrected by the
+// offset the pings measure. No address is written: IPv4 addresses are masked.
+// ---------------------------------------------------------------------------
+std::atomic<uint64_t> g_session{0};
+uint64_t g_sessionFile = 0;  // the session the file was started for (under g_logLock)
+
+uint64_t wallMs() {
+    FILETIME f;
+    GetSystemTimeAsFileTime(&f);
+    return ((((uint64_t)f.dwHighDateTime << 32) | f.dwLowDateTime) - 116444736000000000ull) / 10000;
+}
+
+// "a.b.c.d" (with or without a port) becomes "x.x.x.x".
+std::string maskAddresses(std::string s) {
+    for (size_t i = 0; i < s.size(); ++i) {
+        if (!isdigit((unsigned char)s[i]) || (i > 0 && (isalnum((unsigned char)s[i - 1]) || s[i - 1] == '.'))) continue;
+        size_t j = i;
+        int groups = 0;
+        while (groups < 4) {
+            size_t k = j;
+            while (k < s.size() && k - j < 3 && isdigit((unsigned char)s[k])) ++k;
+            if (k == j) break;
+            ++groups;
+            j = k;
+            if (groups < 4) { if (j < s.size() && s[j] == '.') ++j; else break; }
+        }
+        if (groups == 4) { s.replace(i, j - i, "x.x.x.x"); i += 6; }
+    }
+    return s;
+}
+
+void sessionWrite(char kind, const char* text) {  // g_logLock held
+    uint64_t id = g_session;
+    if (!id) return;
+    std::wstring path = g_dir + L"\\SolanaSession.log";
+    if (id != g_sessionFile) {  // a new game: a new file, the last one's having been sent or not
+        FILE* f = _wfopen(path.c_str(), L"w");
+        if (!f) return;
+        fprintf(f, "# session %016llx role %s\n", (unsigned long long)id, S.host ? "host" : "guest");
+        fclose(f);
+        g_sessionFile = id;
+    }
+    FILE* f = _wfopen(path.c_str(), L"a");
+    if (!f) return;
+    fprintf(f, "%c %llu %s\n", kind, (unsigned long long)wallMs(), maskAddresses(text).c_str());
+    fclose(f);
+}
+
 void logf(const char* fmt, ...) {
     char line[512];
     va_list a;
@@ -79,7 +131,13 @@ void logf(const char* fmt, ...) {
     if (!f) return;
     fprintf(f, "%02d:%02d:%02d.%03d %s\n", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, line);
     fclose(f);
+    sessionWrite('E', line);
     consolePrint(line, C_GREY);  // the log is the console's background noise
+}
+
+void sessionStats(const char* json) {
+    std::lock_guard<std::mutex> l(g_logLock);
+    sessionWrite('S', json);
 }
 
 std::string readString(const std::wstring& ini, const wchar_t* key, const char* def) {
@@ -206,7 +264,19 @@ struct Peer {
     double lastPacket = 0;  // local clock
     double offset = 0;      // local clock - peer clock (the fastest packet's)
     std::deque<Snapshot> poses;
+    // Measures for the session log, counted since the last stats line (sessionTick).
+    uint32_t rx = 0, rxBytes = 0, lost = 0, late = 0;
+    uint16_t lastSeq = 0;
+    bool seqKnown = false;
+    double lastArrival = 0, maxGap = 0;       // ms between two packets, the longest
+    double lastPose = 0, jitterSum = 0;       // poses come every 50 ms: how far from that, on average
+    uint32_t jitterN = 0, worldIn = 0, hitsIn = 0;
+    // Pings: the last one received, to echo it back, and what they measured.
+    uint32_t pingSent = 0;
+    double pingAt = 0;
+    int rtt = -1, clock = 0;                  // ms; clock: their wall clock minus ours
 } g_peer;
+std::atomic<uint32_t> g_tx{0}, g_txBytes{0}, g_hitsOut{0};
 std::mutex g_peerLock;
 
 SOCKET g_sock = INVALID_SOCKET;
@@ -382,6 +452,11 @@ DWORD WINAPI receiveThread(LPVOID) {
             if (!free || h.type != PACKET_HELLO) continue;  // one seat for now
             g_peer = Peer{};
             g_peer.known = true;
+            if (S.host) {  // a new game: a new id, that the pings hand to the guest
+                uint64_t id = 0;
+                while (!id) id = ((uint64_t)rand() << 48) ^ ((uint64_t)rand() << 32) ^ ((uint64_t)rand() << 16) ^ (uint64_t)rand() ^ wallMs();
+                g_session = id;
+            }
             g_peer.address = from;
             g_peer.offset = 1e18;
             char ip[32];
@@ -389,6 +464,32 @@ DWORD WINAPI receiveThread(LPVOID) {
             logf("partner arrived from %s:%d", ip, ntohs(from.sin_port));
         }
         g_peer.lastPacket = t;
+        ++g_peer.rx;
+        g_peer.rxBytes += (uint32_t)n;
+        if (g_peer.seqKnown) {
+            int16_t step = (int16_t)(h.seq - g_peer.lastSeq);
+            if (step > 1 && step < 1000) g_peer.lost += step - 1;  // a gap in the numbers: packets that never came
+            else if (step <= 0) ++g_peer.late;                    // came after a later one
+        }
+        if (!g_peer.seqKnown || (int16_t)(h.seq - g_peer.lastSeq) > 0) g_peer.lastSeq = h.seq;
+        g_peer.seqKnown = true;
+        if (g_peer.lastArrival > 0) g_peer.maxGap = std::max(g_peer.maxGap, t - g_peer.lastArrival);
+        g_peer.lastArrival = t;
+        if (h.type == PACKET_PING && n >= (int)(sizeof(PacketHeader) + sizeof(PingPacket))) {
+            PingPacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            uint32_t now = (uint32_t)wallMs();
+            if (p.echo) {
+                int rtt = (int)(now - p.echo - p.hold);
+                if (rtt >= 0 && rtt < 10000) {
+                    g_peer.rtt = rtt;
+                    g_peer.clock = (int)(p.sent + rtt / 2 - now);
+                }
+            }
+            g_peer.pingSent = p.sent;
+            g_peer.pingAt = t;
+            if (!S.host && p.session && p.session != g_session) g_session = p.session;  // the host's game names it
+        }
         if (h.type == PACKET_HELLO && n >= (int)(sizeof(PacketHeader) + sizeof(HelloPacket))) {
             HelloPacket p;
             memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
@@ -405,6 +506,8 @@ DWORD WINAPI receiveThread(LPVOID) {
                 !std::isfinite(p.pitch) || !std::isfinite(p.roll)) continue;
             double d = t - p.timeMs;
             if (d < g_peer.offset) g_peer.offset = d;
+            if (g_peer.lastPose > 0) { g_peer.jitterSum += std::fabs(t - g_peer.lastPose - 50.0); ++g_peer.jitterN; }
+            g_peer.lastPose = t;
             if (!g_peer.poses.empty() && p.timeMs <= g_peer.poses.back().peerTime) continue;  // old or duplicate
             g_peer.poses.push_back({(double)p.timeMs, p.x, p.y, p.z, p.heading, p.flags, p.vehicle, p.pitch, p.roll});
             while (g_peer.poses.size() > 64) g_peer.poses.pop_front();
@@ -439,6 +542,7 @@ DWORD WINAPI receiveThread(LPVOID) {
             HitPacket p;
             memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
             if (p.amount == 0 || p.amount > 1000) continue;
+            ++g_peer.hitsIn;
             if (p.target == 0 || p.target == HIT_YOUR_CAR) { if (g_peer.hits.size() < 16) g_peer.hits.push_back(p); }
             else queueWorldHit(p);
         } else if (h.type == PACKET_WORLD) {
@@ -467,6 +571,9 @@ void send(const void* payload, size_t size, uint8_t type) {
     memcpy(buf, &h, sizeof(h));
     if (size) memcpy(buf + sizeof(h), payload, size);
     sendto(g_sock, buf, (int)(sizeof(h) + size), 0, (sockaddr*)&to, sizeof(to));
+    ++g_tx;
+    g_txBytes += (uint32_t)(sizeof(h) + size);
+    if (type == PACKET_HIT) ++g_hitsOut;
 }
 
 // ---------------------------------------------------------------------------
@@ -485,6 +592,7 @@ struct View {
     uint32_t color = 0xFFFFFFFF;
     float x, y, z, heading, pitch = 0, roll = 0;
     float vx = 0, vy = 0, vz = 0;  // m/s, from the poses on either side of the moment shown
+    bool late = false;             // no pose yet for the moment shown: carried on, or held
     uint8_t flags = 0;
     uint64_t vehicle = 0;
     uint32_t weapon = 0;
@@ -523,6 +631,7 @@ View partnerView() {
         v.vehicle = b->vehicle;
     } else if (target > q.back().peerTime && q.size() >= 2) {
         // Late packet: carry the last movement on, 250 ms at most.
+        v.late = true;
         const Snapshot& p = q[q.size() - 2];
         const Snapshot& d = q.back();
         double dt = d.peerTime - p.peerTime;
@@ -694,6 +803,8 @@ void prepareBody(Ped p) {
     ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
 }
 
+uint32_t g_snaps = 0;  // copied cars put back in place since the last stats line: a jump the player sees
+
 // A copied vehicle follows where the real one is by its speed, not by being put there: it stays a physical car,
 // that one can bump into and ride in. Its speed is the real one's plus what closes the gap on the ground in a
 // quarter second;
@@ -702,7 +813,7 @@ void steer(Entity car, const Vector3& pos, float pitch, float roll, float headin
     Vector3 at = ENTITY::GET_ENTITY_COORDS(car, FALSE), rot, vel;
     rot.x = pitch; rot.y = roll; rot.z = heading;
     float dx = pos.x - at.x, dy = pos.y - at.y, dz = pos.z - at.z;
-    if (dx * dx + dy * dy + dz * dz > 16.f) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(car, pos, FALSE, FALSE, FALSE, -1.0f), dx = dy = 0;
+    if (dx * dx + dy * dy + dz * dz > 16.f) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(car, pos, FALSE, FALSE, FALSE, -1.0f), dx = dy = 0, ++g_snaps;
     // Height is left to the game's physics (wheels on its own ground): pulling it up fought gravity.
     vel.x = vx + dx * 4.f; vel.y = vy + dy * 4.f; vel.z = vz;
     ENTITY::SET_ENTITY_ROTATION(car, rot, 2, TRUE);
@@ -1411,6 +1522,7 @@ void receiveWorld(const char* data, int size, double t) {  // receive thread, g_
     double d = t - h.timeMs;
     if (d < g_worldOffset) g_worldOffset = d;
     g_lastWorld = t;
+    g_peer.worldIn += h.count;
     for (int i = 0; i < h.count; ++i) {
         WorldEntity r;
         memcpy(&r, data + sizeof(h) + i * sizeof(WorldEntity), sizeof(r));
@@ -1758,9 +1870,39 @@ void takeHits(Ped me) {
     logf("hit in the partner's game: health %d -> %d", h, ENTITY::GET_ENTITY_HEALTH(me));
 }
 
+// Once a second while a partner is there: a ping (round trip, clocks, the game's id) and a line of measures.
+void sessionTick(Ped me, const View& v, uint32_t frames, uint32_t lateFrames) {
+    PingPacket pg{};
+    pg.sent = (uint32_t)wallMs();
+    char line[600];
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        pg.echo = g_peer.pingSent;
+        pg.hold = g_peer.pingSent ? (uint32_t)(nowMs() - g_peer.pingAt) : 0;
+        pg.session = g_session;
+        Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+        float dz = at.z - v.z;
+        snprintf(line, sizeof(line),
+                 "{\"rtt\":%d,\"clock\":%d,\"rx\":%u,\"rxB\":%u,\"tx\":%u,\"txB\":%u,\"lost\":%u,\"late\":%u,\"gap\":%.0f,"
+                 "\"jit\":%.1f,\"fps\":%u,\"held\":%u,\"snaps\":%u,\"copies\":%u,\"world\":%u,\"hitsOut\":%u,\"hitsIn\":%u,"
+                 "\"dist\":%.0f,\"car\":%d,\"wanted\":%d,\"theirs\":%d,\"shared\":%d,\"body\":%d}",
+                 g_peer.rtt, g_peer.clock, g_peer.rx, g_peer.rxBytes, g_tx.exchange(0), g_txBytes.exchange(0), g_peer.lost, g_peer.late,
+                 g_peer.maxGap, g_peer.jitterN ? g_peer.jitterSum / g_peer.jitterN : 0.0, frames, lateFrames, g_snaps,
+                 (unsigned)g_copies.size(), g_peer.worldIn, g_hitsOut.exchange(0), g_peer.hitsIn,
+                 v.posed ? std::sqrt(dist2(at, v.x, v.y) + dz * dz) : -1.f, (int)PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE),
+                 PLAYER::GET_PLAYER_WANTED_LEVEL(me), g_peer.wanted, (int)g_worldOn, (int)g_bodyVisible);
+        g_peer.rx = g_peer.rxBytes = g_peer.lost = g_peer.late = g_peer.jitterN = g_peer.worldIn = g_peer.hitsIn = 0;
+        g_peer.maxGap = g_peer.jitterSum = 0;
+    }
+    g_snaps = 0;
+    send(&pg, sizeof(pg), PACKET_PING);
+    sessionStats(line);
+}
+
 void scriptMain() {
     logf("script started (ViceHook %06X, game %u)", getHookVersion(), getGameVersion());
-    double nextPose = 0, nextHello = 0, nextState = 0, nextShot = 0, nextWorld = 0;
+    double nextPose = 0, nextHello = 0, nextState = 0, nextShot = 0, nextWorld = 0, nextSession = 0;
+    uint32_t frames = 0, lateFrames = 0;
     for (;;) {
         double t = nowMs();
         Ped me = PLAYER::PLAYER_PED_ID();
@@ -1835,6 +1977,13 @@ void scriptMain() {
             }
         }
         View v = partnerView();
+        ++frames;
+        if (v.late) ++lateFrames;
+        if (t >= nextSession) {
+            if (v.present && g_sock != INVALID_SOCKET) sessionTick(me, v, frames, lateFrames);
+            frames = lateFrames = 0;
+            nextSession = t + 1000;
+        }
         if (v.posed) { bodyHits(me); follow(v); arm(v); hunted(me, v); }
         else hideBody();
         takeHits(me);
