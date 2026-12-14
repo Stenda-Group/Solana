@@ -18,7 +18,7 @@
 #   fake_session.log, au format de SolanaSession.log (pour essayer net_report.php avec deux côtés)
 import json, math, random, socket, struct, sys, time
 
-MAGIC, VER = 0x4E4F444C, 4
+MAGIC, VER = 0x4E4F444C, 5
 WANTED = 0  # wanted=N sur la ligne de commande : le faux partenaire se dit recherché
 HELLO, POSE, BYE, CHAT, STATE, HIT, WORLD, PING, DUEL, ACK, HEIST = 1, 2, 3, 6, 7, 10, 11, 12, 13, 14, 15
 DUEL_S = struct.Struct('<HBBBBHfff')
@@ -34,7 +34,8 @@ def say(text): return pkt(CHAT, text.encode()[:95].ljust(96, b'\0') + struct.pac
 PING_S = struct.Struct('<IIIIQ')
 def wall(): return int(time.time() * 1000)
 LUCIA = 0x6B13B6B43F959856
-ENT = struct.Struct('<HBBQffffffIHbB')
+ENT = struct.Struct('<HBBQffffffIHbBfff')  # + velocity (protocol 5)
+def ent_pack(e): return ENT.pack(*(list(e) + [0.0, 0.0, 0.0])[:17])  # records saved before protocol 5 have none
 here = __import__('os').path.dirname(__import__('os').path.abspath(__file__))
 rec_path = __import__('os').path.join(here, 'world.jsonl')
 police_path = __import__('os').path.join(here, 'police.jsonl')  # la police d'un invité, enregistrée par host
@@ -49,7 +50,7 @@ def pkt(kind, payload=b''):
 
 def hello(): return pkt(HELLO, struct.pack('<32sQI', b'Faux partenaire', LUCIA, 0x33CCFFFF))
 CAR = 0x98DF87F7F6F8963D  # une voiture garée relevée en jeu le 14/12/2026
-def pose(x, y, z, h, flags=0, car=0): return pkt(POSE, struct.pack('<IffffBQff', now_ms(), x, y, z, h, flags, car, 0.0, 0.0))
+def pose(x, y, z, h, flags=0, car=0, vx=0.0, vy=0.0): return pkt(POSE, struct.pack('<IffffBQffffffffB', now_ms(), x, y, z, h, flags, car, 0.0, 0.0, vx, vy, 0.0, 0.0, 0.0, 0.0, 0))
 def state(): return pkt(STATE, struct.pack('<IBBBB', 0, WANTED, 0, 12, 0))
 
 def parse_world(data):
@@ -115,7 +116,7 @@ def guest(seconds, opts):
             if not hasattr(guest, 'pol'): guest.pol = [json.loads(l) for l in open(police_path)]; guest.pi = 0; guest.pb = (t, guest.pol[0]['t'])
             while guest.pi < len(guest.pol) and (guest.pol[guest.pi]['t'] - guest.pb[1]) / 1000 <= t - guest.pb[0]:
                 r = guest.pol[guest.pi]; guest.pi += 1
-                body = struct.pack('<IBBBB', now_ms(), len(r['ents']), r['part'], r['parts'], 0) + b''.join(ENT.pack(*e) for e in r['ents'])
+                body = struct.pack('<IBBBB', now_ms(), len(r['ents']), r['part'], r['parts'], 0) + b''.join(ent_pack(e) for e in r['ents'])
                 s.sendto(pkt(WORLD, body), host)
             if guest.pi >= len(guest.pol): guest.pi = 0; guest.pb = (t, guest.pol[0]['t'])
         if 'hitcar' in opts and not car_hit and t > start + 8:
@@ -214,7 +215,7 @@ def host(seconds):
         while i < len(rec) and (rec[i]['t'] - base_rec) / 1000 <= t - base_now:
             r = rec[i]; i += 1
             hp = r['host'] or hp
-            body = struct.pack('<IBBBB', now_ms(), len(r['ents']), r['part'], r['parts'], 0) + b''.join(ENT.pack(*e) for e in r['ents'])
+            body = struct.pack('<IBBBB', now_ms(), len(r['ents']), r['part'], r['parts'], 0) + b''.join(ent_pack(e) for e in r['ents'])
             s.sendto(pkt(WORLD, body), guest_addr)
         if i >= len(rec): i = 0; base_rec = rec[0]['t']; base_now = t
         if t >= nxt and hp:

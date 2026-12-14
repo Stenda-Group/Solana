@@ -7,10 +7,10 @@ namespace Solana;
 static class Protocol
 {
     public const uint Magic = 0x4E4F444C;  // "LDON"
-    public const byte Version = 4;
+    public const byte Version = 5;
     public const byte Hello = 1, Pose = 2, Bye = 3, Query = 4, Info = 5, Chat = 6, State = 7, Shot = 8, Punch = 9, Hit = 10, World = 11, Ping = 12;
     public const int NameMax = 32, ChatMax = 96;
-    const int HeaderSize = 8, PoseSize = 37, HelloSize = NameMax + 12;
+    const int HeaderSize = 8, PoseSize = 62, HelloSize = NameMax + 12;
     public const ulong Lucia = 0x6B13B6B43F959856, Jason = 0xFBF1DAE41545B75D;  // the game's two leads
 
     public record struct PoseData(uint TimeMs, float X, float Y, float Z, float Heading, byte Flags, ulong Vehicle, float Pitch, float Roll);
@@ -47,7 +47,7 @@ static class Protocol
         s[20] = p.Flags;
         BinaryPrimitives.WriteUInt64LittleEndian(s[21..], p.Vehicle);
         BinaryPrimitives.WriteSingleLittleEndian(s[29..], p.Pitch);
-        BinaryPrimitives.WriteSingleLittleEndian(s[33..], p.Roll);
+        BinaryPrimitives.WriteSingleLittleEndian(s[33..], p.Roll);  // shortcut: no velocity nor aim (bytes 37-61 zero): the fake player is pulled along by its gaps
         return b;
     }
 

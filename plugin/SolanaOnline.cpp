@@ -250,6 +250,9 @@ struct Snapshot {
     uint8_t flags;
     uint64_t vehicle;
     float pitch, roll;
+    float vx, vy, vz;  // m/s, measured in their game
+    float ax, ay, az;  // where they aim
+    uint8_t motion;
 };
 
 struct Peer {
@@ -534,13 +537,15 @@ DWORD WINAPI receiveThread(LPVOID) {
             PosePacket p;
             memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
             if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z) || !std::isfinite(p.heading) ||
-                !std::isfinite(p.pitch) || !std::isfinite(p.roll)) continue;
+                !std::isfinite(p.pitch) || !std::isfinite(p.roll) || !std::isfinite(p.vx) || !std::isfinite(p.vy) ||
+                !std::isfinite(p.vz) || !std::isfinite(p.ax) || !std::isfinite(p.ay) || !std::isfinite(p.az)) continue;
             double d = t - p.timeMs;
             if (d < g_peer.offset) g_peer.offset = d;
             if (g_peer.lastPose > 0) { g_peer.jitterSum += std::fabs(t - g_peer.lastPose - 50.0); ++g_peer.jitterN; }
             g_peer.lastPose = t;
             if (!g_peer.poses.empty() && p.timeMs <= g_peer.poses.back().peerTime) continue;  // old or duplicate
-            g_peer.poses.push_back({(double)p.timeMs, p.x, p.y, p.z, p.heading, p.flags, p.vehicle, p.pitch, p.roll});
+            g_peer.poses.push_back({(double)p.timeMs, p.x, p.y, p.z, p.heading, p.flags, p.vehicle, p.pitch, p.roll,
+                                    p.vx, p.vy, p.vz, p.ax, p.ay, p.az, p.motion});
             while (g_peer.poses.size() > 64) g_peer.poses.pop_front();
         } else if (h.type == PACKET_CHAT && n >= (int)(sizeof(PacketHeader) + sizeof(ChatPacket))) {
             ChatPacket p;
@@ -650,7 +655,9 @@ struct View {
     uint64_t model = 0;
     uint32_t color = 0xFFFFFFFF;
     float x, y, z, heading, pitch = 0, roll = 0;
-    float vx = 0, vy = 0, vz = 0;  // m/s, from the poses on either side of the moment shown
+    float vx = 0, vy = 0, vz = 0;  // m/s, as measured in their game around the moment shown
+    float ax = 0, ay = 0, az = 0;  // where they aim, while aiming
+    bool aiming = false;
     bool late = false;             // no pose yet for the moment shown: carried on, or held
     uint8_t flags = 0;
     uint64_t vehicle = 0;
@@ -678,8 +685,7 @@ View partnerView() {
         if (q[i].peerTime <= target && target <= q[i + 1].peerTime) { a = &q[i]; b = &q[i + 1]; }
     if (a && b) {
         float k = (float)((target - a->peerTime) / (b->peerTime - a->peerTime));
-        float dt = (float)((b->peerTime - a->peerTime) / 1000.0);
-        v.vx = (b->x - a->x) / dt; v.vy = (b->y - a->y) / dt; v.vz = (b->z - a->z) / dt;
+        v.vx = a->vx + (b->vx - a->vx) * k; v.vy = a->vy + (b->vy - a->vy) * k; v.vz = a->vz + (b->vz - a->vz) * k;
         v.x = a->x + (b->x - a->x) * k;
         v.y = a->y + (b->y - a->y) * k;
         v.z = a->z + (b->z - a->z) * k;
@@ -689,16 +695,14 @@ View partnerView() {
         v.flags = b->flags;
         v.vehicle = b->vehicle;
     } else if (target > q.back().peerTime && q.size() >= 2) {
-        // Late packet: carry the last movement on, 250 ms at most.
+        // Late packet: carry on at their last speed, half a second at most (a stop then a jump is what one sees).
         v.late = true;
-        const Snapshot& p = q[q.size() - 2];
         const Snapshot& d = q.back();
-        double dt = d.peerTime - p.peerTime;
-        float k = dt > 0 ? (float)(std::min(target - d.peerTime, 250.0) / dt) : 0.f;
-        if (dt > 0) { v.vx = (float)((d.x - p.x) / (dt / 1000.0)); v.vy = (float)((d.y - p.y) / (dt / 1000.0)); v.vz = (float)((d.z - p.z) / (dt / 1000.0)); }
-        v.x = d.x + (d.x - p.x) * k;
-        v.y = d.y + (d.y - p.y) * k;
-        v.z = d.z + (d.z - p.z) * k;
+        float s = (float)(std::min(target - d.peerTime, 500.0) / 1000.0);
+        v.vx = d.vx; v.vy = d.vy; v.vz = d.vz;
+        v.x = d.x + d.vx * s;
+        v.y = d.y + d.vy * s;
+        v.z = d.z + d.vz * s;
         v.heading = d.heading;
         v.pitch = d.pitch; v.roll = d.roll;
         v.flags = d.flags;
@@ -708,6 +712,10 @@ View partnerView() {
         v.x = d.x; v.y = d.y; v.z = d.z; v.heading = d.heading; v.flags = d.flags;
         v.pitch = d.pitch; v.roll = d.roll; v.vehicle = d.vehicle;
     }
+    // The aim, from the latest pose: raised the render delay early, which nobody sees.
+    const Snapshot& last = q.back();
+    v.aiming = (last.motion & MOTION_AIM) != 0;
+    v.ax = last.ax; v.ay = last.ay; v.az = last.az;
     v.posed = true;
     return v;
 }
@@ -744,6 +752,7 @@ void arm(const View& v) {
         logf("partner holds weapon 0x%08X", v.weapon);
     } else {
         WEAPON::SET_CURRENT_PED_WEAPON(g_body, WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(g_body), TRUE, 0, FALSE, FALSE, 0);
+        vh::invoke<void>(0x21C39C1303337791ull, g_body, 2, TRUE);  // _HIDE_PED_WEAPONS: alone, the above leaves it in hand (ReVIvedMP's notes)
         logf("partner put their weapon away");
     }
     g_bodyWeapon = v.weapon;
@@ -784,6 +793,11 @@ double g_nextCarTry = 0;
 
 // The 64-bit model key (natives.h types GET_ENTITY_MODEL as 32-bit).
 uint64_t modelOf(Entity e) { return vh::invoke<uint64_t>(0x6DEF2C9A2589560Cull, e); }
+
+float dist2(const Vector3& a, float x, float y) { return (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y); }
+
+// GET_ENTITY_SPEED_VECTOR(entity, FALSE): world velocity, m/s (natives.h types its first argument as a vector).
+Vector3 speedOf(Entity e) { return vh::invoke<Vector3>(0x95BE623A0D24F67Eull, e, FALSE); }
 
 // DELETE_ENTITY takes the reference by address, as in GTA V. If the game keeps it anyway, it is hidden.
 void removeEntity(Entity& e) {
@@ -864,20 +878,53 @@ void prepareBody(Ped p) {
 
 uint32_t g_snaps = 0;  // copied cars put back in place since the last stats line: a jump the player sees
 
-// A copied vehicle follows where the real one is by its speed, not by being put there: it stays a physical car,
-// that one can bump into and ride in. Its speed is the real one's plus what closes the gap on the ground in a
-// quarter second;
-// more than 4 m off (a teleport, a crash undone), it is put back in place.
-void steer(Entity car, const Vector3& pos, float pitch, float roll, float heading, float vx, float vy, float vz) {
-    Vector3 at = ENTITY::GET_ENTITY_COORDS(car, FALSE), rot, vel;
-    rot.x = pitch; rot.y = roll; rot.z = heading;
-    float dx = pos.x - at.x, dy = pos.y - at.y, dz = pos.z - at.z;
-    if (dx * dx + dy * dy + dz * dz > 16.f) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(car, pos, FALSE, FALSE, FALSE, -1.0f), dx = dy = 0, ++g_snaps;
-    // Height is left to the game's physics (wheels on its own ground): pulling it up fought gravity.
-    vel.x = vx + dx * 4.f; vel.y = vy + dy * 4.f; vel.z = vz;
-    ENTITY::SET_ENTITY_ROTATION(car, rot, 2, TRUE);
+// A copied vehicle follows the real one by its speed, not by being put there: it stays a physical car, that one can
+// bump into and ride in. After ReVIvedMP's design (ideas only, GPL): the real one's speed plus half a second to close
+// the gap (6 m/s at most), and it turns by its rate of turn, never by setting its heading each frame (that jerked
+// the car and killed its speed: the copies seen jumping on 14/12/2026). Pitch and roll are the game's physics.
+// More than 10 m off (a teleport, a crash undone), it is put back in place.
+struct Steer {
+    float lastH = 0;
+    double lastT = 0;
+    bool started = false;
+};
+
+float clampf(float x, float lo, float hi) { return std::fmax(lo, std::fmin(hi, x)); }
+
+void steer(Entity car, Steer& s, const Vector3& pos, float pitch, float roll, float heading, float vx, float vy, float vz, double t) {
+    heading = rad(heading);
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(car, FALSE), vel;
+    float dx = pos.x - at.x, dy = pos.y - at.y, dz = pos.z - at.z, speed = std::hypot(vx, vy);
+    // The real one's rate of turn, from the heading shown last frame and this one.
+    float turn = s.lastT > 0 && t > s.lastT ? std::remainder(heading - s.lastH, 6.2831853f) / (float)((t - s.lastT) / 1000.0) : 0.f;
+    s.lastH = heading;
+    s.lastT = t;
+    if (!s.started) { VEHICLE::SET_VEHICLE_HANDBRAKE(car, FALSE); s.started = true; }  // no driving task holds it
+    if (dx * dx + dy * dy + dz * dz > 100.f) {
+        Vector3 rot;
+        rot.x = pitch; rot.y = roll; rot.z = heading;
+        vel.x = vx; vel.y = vy; vel.z = vz;
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(car, pos, FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_ROTATION(car, rot, 2, TRUE);
+        ENTITY::SET_ENTITY_VELOCITY(car, vel);
+        ++g_snaps;
+        return;
+    }
+    // Standing where it should: left alone (a stopped car held by its speed is a block nobody can push).
+    if (speed < 0.3f && dx * dx + dy * dy < 1.5f * 1.5f) return;
+    float cap = speed < 0.3f ? 2.f : 6.f;
+    vel.x = vx + clampf(dx * 2.f, -cap, cap);
+    vel.y = vy + clampf(dy * 2.f, -cap, cap);
+    vel.z = vz + (std::fabs(dz) > 1.f ? clampf(dz, -2.f, 2.f) : 0.f);  // its wheels on its own ground, unless well off
     ENTITY::SET_ENTITY_VELOCITY(car, vel);
+    float cur = rad(ENTITY::GET_ENTITY_HEADING(car)), err = std::remainder(heading - cur, 6.2831853f);
+    if (std::fabs(err) < 0.6f) {
+        Vector3 spin;
+        spin.x = 0; spin.y = 0; spin.z = clampf(turn + err * 4.f, -4.f, 4.f);
+        ENTITY::SET_ENTITY_ANGULAR_VELOCITY(car, spin);
+    } else ENTITY::SET_ENTITY_HEADING(car, cur + err * 0.5f);
 }
+Steer g_carSteer;
 
 // Health a copied vehicle lost since it was last read. It cannot be healed: SET_ENTITY_HEALTH does nothing on a
 // vehicle (600 asked, 1000 read back; 14/12/2026). So the copy keeps its dents and, wrecked here first, is made
@@ -920,6 +967,7 @@ void drive(const View& v, const Vector3& pos) {
             return;
         }
         g_car = c;
+        g_carSteer = Steer{};
         g_carModel = v.vehicle;
         g_carHealth = -1;
         VEHICLE::SET_VEHICLE_ENGINE_ON(c, TRUE, TRUE, FALSE);
@@ -939,7 +987,7 @@ void drive(const View& v, const Vector3& pos) {
         logf("the partner's vehicle blew up");
     }
     if (g_carWrecked) return;
-    steer(g_car, pos, v.pitch, v.roll, v.heading, v.vx, v.vy, v.vz);
+    steer(g_car, g_carSteer, pos, v.pitch, v.roll, v.heading, v.vx, v.vy, v.vz, nowMs());
     // Hits on it go to the real one (from the host's game: all of them; from the guest's: the guest's own).
     bool mine = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(g_car, PLAYER::PLAYER_PED_ID(), TRUE, FALSE);
     int lost = vehicleHit(g_car, g_carHealth, g_carBody);
@@ -975,6 +1023,154 @@ void stopRiding(const Vector3& pos) {
     }
     g_riding = false;
     logf("partner got out of our vehicle");
+}
+
+// ---------------------------------------------------------------------------
+// On foot: the game's own legs, steered by the real one's speed. After LuzLink's puppet (MIT): its correction
+// (reconcile), its gait curve and its aiming walk, with their measured constants.
+// The old way froze the body and put it back in place each time it fell 2 m behind: at a run it fell behind at
+// once, and the partner was seen jumping from place to place (14/12/2026, first test between two houses).
+// ---------------------------------------------------------------------------
+struct Walk {
+    double lastApply = 0, lastOrder = 0, aimOrderAt = 0;
+    float gait = 0, lastPace = 0;
+    Vector3 lastGoal{}, aimGoal{}, aimTo{};
+    bool ordered = false, aimOrdered = false, aimStanding = false;
+    double aimSince = -1;  // when the weapon went up (-1: down)
+};
+Walk g_bodyWalk;
+
+// The move blend ratio for a speed across the ground (m/s): 0 still, 1 walk, 2 run, 3 sprint, blended in between.
+float gaitFor(float s) {
+    if (s < 0.25f) return 0;
+    if (s < 1.6f) return s / 1.6f;
+    if (s < 4.5f) return 1 + (s - 1.6f) / 2.9f;
+    return std::fmin(3.f, 2 + (s - 4.5f) / 2.5f);
+}
+// The game's heading (radians, 0 north, anticlockwise) of a direction across the ground.
+float headingTo(float dx, float dy) { return std::atan2(-dx, dy); }
+float turnTowards(float from, float to, float maxStep) {
+    float d = std::remainder(to - from, 6.2831853f);
+    return from + std::fmax(-maxStep, std::fmin(maxStep, d));
+}
+
+// The weapon arms towards AIM (SET_IK_TARGET: 4 right arm, 3 left, 1 head), held every frame, faded by the game.
+// shortcut: one grip for every weapon (LuzLink's pistol one); a long gun's is nearer the shoulder, by weapon class.
+void aimArms(Ped p, const Vector3& at, const Vector3& aim) {
+    float cx = at.x, cy = at.y, cz = at.z + 0.45f;  // the chest
+    float dx = aim.x - cx, dy = aim.y - cy, dz = aim.z - cz, l = std::sqrt(dx * dx + dy * dy + dz * dz);
+    if (l < 0.5f) return;
+    dx /= l; dy /= l; dz = std::fmax(-0.85f, std::fmin(0.85f, dz / l));
+    float fl = std::sqrt(dx * dx + dy * dy), rx = fl > 0 ? dy / fl : 0, ry = fl > 0 ? -dx / fl : 0;  // to the right
+    Vector3 right, left, head;
+    right.x = cx + dx * 0.58f + rx * 0.08f; right.y = cy + dy * 0.58f + ry * 0.08f; right.z = cz + dz * 0.58f;
+    left.x = right.x - rx * 0.05f; left.y = right.y - ry * 0.05f; left.z = right.z - 0.04f;
+    head.x = cx + dx * 6.f; head.y = cy + dy * 6.f; head.z = cz + dz * 6.f + 0.2f;
+    PED::SET_PED_CAN_ARM_IK(p, TRUE);
+    PED::SET_IK_TARGET(p, 4, Entity{}, -1, right, 0, 150, 200);
+    PED::SET_IK_TARGET(p, 3, Entity{}, -1, left, 0, 150, 200);
+    PED::SET_PED_CAN_HEAD_IK(p, TRUE);
+    PED::SET_IK_TARGET(p, 1, Entity{}, -1, head, 0, 200, 200);
+}
+
+// Moves P towards POS, the real one being there at speed V (m/s), facing HEADING (radians); aiming at AIM if AIMING.
+void walk(Ped p, Walk& w, const Vector3& pos, float vx, float vy, float vz, float heading, bool aiming, const Vector3& aim, double t) {
+    float dt = w.lastApply > 0 ? (float)std::min(0.1, (t - w.lastApply) / 1000.0) : 0.f;
+    w.lastApply = t;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(p, FALSE), vel;
+    float mx = pos.x - at.x, my = pos.y - at.y, mz = pos.z - at.z;
+    float speed = std::sqrt(vx * vx + vy * vy), miss = std::sqrt(mx * mx + my * my + mz * mz);
+    vel.x = vx; vel.y = vy; vel.z = vz;
+    // Far off (a teleport, a respawn, a fall): put there.
+    if (miss > 6.f + 0.75f * std::fmin(speed, 8.f)) {
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, pos, FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_VELOCITY(p, vel);
+        ENTITY::SET_ENTITY_HEADING(p, heading);
+        w.ordered = w.aimOrdered = false;
+        ++g_snaps;
+        return;
+    }
+    // Beyond 2.5 m, the excess melts away (exponential, whatever the frame rate); within, speed alone closes the gap.
+    if (miss >= 2.5f) {
+        float f = -std::expm1(-4.2f * dt) * (miss - 2.5f) / miss;
+        at.x += mx * f; at.y += my * f; at.z += mz * f;
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(p, at, TRUE, TRUE, FALSE, -1.0f);
+        mx -= mx * f; my -= my * f; mz -= mz * f;
+    }
+    float n = std::sqrt(mx * mx + my * my + mz * mz), cap = std::fmin(8.f, 3.f + n), k = n * 2.5f > cap ? cap / n : 2.5f;
+    Vector3 go;
+    go.x = vx + mx * k; go.y = vy + my * k; go.z = vz + mz * k;
+    float missXY = std::sqrt(mx * mx + my * my), goXY = std::sqrt(go.x * go.x + go.y * go.y);
+    bool moving = speed > 0.4f, steer = false;
+    float face = heading;
+    if (moving || missXY > 0.6f || std::fabs(mz) > 0.45f) {
+        // Its feet on its own ground: the game's gravity, unless the real one is well above or below (stairs, a drop).
+        if (std::fabs(mz) <= 0.75f) go.z = speedOf(p).z;
+        if (moving) {
+            steer = true;
+            if (speed > 1.f && goXY > 0.8f) face = turnTowards(face, headingTo(go.x, go.y), 0.87f);
+        } else if (goXY > 1.2f) { face = headingTo(go.x, go.y); steer = true; }
+        // The legs move it; speed is forced only when it lags (forcing it always made the feet skate).
+        if (!moving || missXY >= 1.35f || std::fabs(mz) > 0.75f || aiming) ENTITY::SET_ENTITY_VELOCITY(p, go);
+        float dx = goXY > 0.05f ? go.x / goXY : -std::sin(face), dy = goXY > 0.05f ? go.y / goXY : std::cos(face);
+        if (!aiming) {
+            float ahead = std::fmax(2.4f, goXY * 1.35f), pace = std::fmax(1.f, std::fmin(3.f, gaitFor(goXY)));
+            Vector3 to;
+            to.x = pos.x + dx * ahead; to.y = pos.y + dy * ahead; to.z = pos.z;
+            float shift = std::hypot(to.x - w.lastGoal.x, to.y - w.lastGoal.y);
+            if (!w.ordered || t - w.lastOrder >= 900 || (t - w.lastOrder >= 250 && (std::fabs(pace - w.lastPace) > 0.65f || shift > 2.2f))) {
+                TASK::TASK_GO_TO_COORD_ANY_MEANS(p, to, pace, Entity{}, FALSE, 0, 0.f);
+                w.lastOrder = t; w.lastGoal = to; w.lastPace = pace;
+                w.ordered = true; w.aimOrdered = false;
+            }
+        } else {
+            // The walk task that aims: about 1.5 s to raise the weapon, so renewed only when it must be.
+            float age = (float)(t - w.aimOrderAt);
+            float ox = w.aimTo.x - at.x, oy = w.aimTo.y - at.y, nx = aim.x - at.x, ny = aim.y - at.y;
+            float ol = std::hypot(ox, oy), nl = std::hypot(nx, ny);
+            bool swung = ol > 0.1f && nl > 0.1f && (ox * nx + oy * ny) / (ol * nl) < std::cos(0.35f);
+            bool stale = !w.aimOrdered || w.aimStanding || age >= 4000 || (age >= 500 && (std::hypot(w.aimGoal.x - at.x, w.aimGoal.y - at.y) < 0.6f || swung));
+            if (stale) {
+                Vector3 goal;
+                goal.x = pos.x + vx * 1.6f; goal.y = pos.y + vy * 1.6f; goal.z = pos.z;
+                if (std::hypot(goal.x - at.x, goal.y - at.y) < 1.5f && nl > 0.1f) {  // it only aims while it walks
+                    goal.x = at.x + nx / nl * 1.5f; goal.y = at.y + ny / nl * 1.5f;
+                }
+                TASK::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD(p, goal, aim, std::fmax(1.f, std::fmin(2.f, gaitFor(goXY))), 0.25f, 0, 0, 0u, Entity{});
+                w.aimGoal = goal; w.aimTo = aim; w.aimOrderAt = t;
+                w.aimOrdered = true; w.aimStanding = w.ordered = false;
+            }
+        }
+    }
+    if (aiming && !steer) {
+        // Standing aim, ReVIvedMP's way: the aiming walk towards a point 4 m out at blend 0, which never arrives, so
+        // the weapon stays up (a goal where it stands ends the task, and the weapon drops). Renewed only when the aim
+        // moves 1.5 m, or every 3 s: renewed every 0.4 s, the weapon never came up.
+        float nx = aim.x - at.x, ny = aim.y - at.y, nl = std::hypot(nx, ny), age = (float)(t - w.aimOrderAt);
+        float moved = std::sqrt((aim.x - w.aimTo.x) * (aim.x - w.aimTo.x) + (aim.y - w.aimTo.y) * (aim.y - w.aimTo.y) + (aim.z - w.aimTo.z) * (aim.z - w.aimTo.z));
+        if (nl > 0.5f && (!w.aimOrdered || !w.aimStanding || age >= 3000 || (age >= 350 && moved > 1.5f))) {
+            Vector3 goal;
+            goal.x = at.x + nx / nl * 4.f; goal.y = at.y + ny / nl * 4.f; goal.z = at.z;
+            TASK::TASK_GO_TO_COORD_WHILE_AIMING_AT_COORD(p, goal, aim, 0.f, 0.25f, 0, 0, 0u, Entity{});
+            w.aimGoal = goal; w.aimTo = aim; w.aimOrderAt = t;
+            w.aimOrdered = w.aimStanding = true; w.ordered = false;
+        }
+    } else if (!steer && (w.ordered || w.aimOrdered)) {  // arrived: it stands, with no task left to walk on
+        TASK::TASK_STAND_STILL(p, 500);
+        w.ordered = w.aimOrdered = false;
+    }
+    float want = steer ? std::fmax(moving ? 1.f : 0.f, gaitFor(goXY)) : 0.f;
+    w.gait += (want - w.gait) * std::fmin(1.f, dt * 5.f);
+    TASK::SET_PED_DESIRED_MOVE_BLEND_RATIO(p, w.gait);
+    if (aiming && std::hypot(aim.x - at.x, aim.y - at.y) > 0.5f) face = headingTo(aim.x - at.x, aim.y - at.y);
+    PED::SET_PED_DESIRED_HEADING(p, face);
+    float cur = rad(ENTITY::GET_ENTITY_HEADING(p));
+    if (aiming || std::fabs(std::remainder(face - cur, 6.2831853f)) > 1.15f)
+        ENTITY::SET_ENTITY_HEADING(p, turnTowards(cur, face, dt * (steer ? 8.f : 4.f)));
+    // While the aiming task raises the weapon (about 1.5 s), the arms point it already.
+    if (!aiming) w.aimSince = -1;
+    else if (w.aimSince < 0) w.aimSince = t;
+    if (aiming && t - w.aimSince < 1500) aimArms(p, at, aim);
 }
 
 void follow(const View& v) {
@@ -1045,34 +1241,18 @@ void follow(const View& v) {
         leaveCar();
         ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE);
     }
-    // The partner's speed, between the two poses around the moment shown (lightly smoothed: each is a little noisy).
-    static double nextTask = 0;
-    static float vx = 0, vy = 0;
-    double t = nowMs();
-    vx += (v.vx - vx) * 0.3f;
-    vy += (v.vy - vy) * 0.3f;
-    float speed = std::sqrt(vx * vx + vy * vy);
-    Vector3 at = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
-    float gap = std::sqrt((at.x - pos.x) * (at.x - pos.x) + (at.y - pos.y) * (at.y - pos.y));
-
-    // Moving: the game walks the body towards where the partner will be in a second, with its own animations.
-    // shortcut: TASK_GO_TO_COORD_ANY_MEANS's arguments are read as GTA V's (ped, coords, move blend 1 walk / 2 run /
-    // 3 sprint, no vehicle); nobody has documented them for GTA VI. If the body lags 2 m, it is put back in place.
-    if (speed > 0.6f && gap < 2.0f) {
-        if (!g_walking) { ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE); g_walking = true; nextTask = 0; }
-        if (t >= nextTask) {
-            Vector3 ahead;
-            ahead.x = pos.x + vx; ahead.y = pos.y + vy; ahead.z = pos.z;
-            TASK::TASK_GO_TO_COORD_ANY_MEANS(g_body, ahead, speed < 2.6f ? 1.0f : speed < 5.0f ? 2.0f : 3.0f, Entity{}, FALSE, 0, -1.0f);
-            nextTask = t + 250;
-        }
+    // Far away the ground under it may not be loaded: there it is only put in place, frozen, as before.
+    Vector3 me = ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE);
+    if (dist2(me, pos.x, pos.y) > 150.f * 150.f) {
+        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE); g_walking = false; }
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_body, pos, FALSE, FALSE, FALSE, -1.0f);
+        ENTITY::SET_ENTITY_HEADING(g_body, v.heading);
         return;
     }
-    // Still, or too far behind: put in place and frozen (left to physics, it trembles under SET_ENTITY_COORDS).
-    if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE); g_walking = false; }
-    // The pose is the body's centre: SET_ENTITY_COORDS takes it for the feet and the partner floats a metre up.
-    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_body, pos, FALSE, FALSE, FALSE, -1.0f);
-    ENTITY::SET_ENTITY_HEADING(g_body, v.heading);
+    if (!g_walking) { ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE); g_bodyWalk = Walk{}; g_walking = true; }
+    Vector3 aim;
+    aim.x = v.ax; aim.y = v.ay; aim.z = v.az;
+    walk(g_body, g_bodyWalk, pos, v.vx, v.vy, v.vz, rad(v.heading), v.aiming && v.weapon, aim, nowMs());
 }
 
 // Window width over height, so the card keeps its shape on an ultrawide screen (16:9 until the game has focus).
@@ -1172,7 +1352,6 @@ void drawConsole(float k) {
     drawText(clip(shown, 92).c_str(), x + 0.018f * k, iy + 0.0065f, 0.013f, fade(C_WHITE, in), 0);
 }
 
-float dist2(const Vector3& a, float x, float y) { return (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y); }
 // ---------------------------------------------------------------------------
 // Reliable messages: chat lines and duel steps go again every 300 ms until the partner says it got them (ACK).
 // ---------------------------------------------------------------------------
@@ -2189,6 +2368,8 @@ void sendWorld(Ped me, const View& v, bool policeOnly) {
         r.model = modelOf(e);
         r.x = p.x; r.y = p.y; r.z = p.z;
         r.heading = ENTITY::GET_ENTITY_HEADING(e);
+        Vector3 sp = speedOf(e);
+        r.vx = sp.x; r.vy = sp.y; r.vz = sp.z;
         if (isVeh) {
             Vector3 rot = ENTITY::GET_ENTITY_ROTATION(e, 2);
             r.pitch = rot.x; r.roll = rot.y;
@@ -2281,6 +2462,8 @@ struct Copy {
     double nextTask = 0, nextShot = 0, downAt = 0;
     int health = -1;  // a vehicle's, as last read (vehicleHit)
     float body = 1;
+    Steer steer;      // a vehicle's driving
+    Walk walk;        // a person's legs
 };
 std::vector<Copy> g_copies;   // the fiber's own list
 std::vector<WorldEntity> g_worldIn;  // received, for the fiber (under g_peerLock)
@@ -2302,7 +2485,8 @@ void receiveWorld(const char* data, int size, double t) {  // receive thread, g_
         WorldEntity r;
         memcpy(&r, data + sizeof(h) + i * sizeof(WorldEntity), sizeof(r));
         if (!std::isfinite(r.x) || !std::isfinite(r.y) || !std::isfinite(r.z) || !std::isfinite(r.heading) ||
-            !std::isfinite(r.pitch) || !std::isfinite(r.roll) || r.id == 0) continue;
+            !std::isfinite(r.pitch) || !std::isfinite(r.roll) || !std::isfinite(r.vx) || !std::isfinite(r.vy) ||
+            !std::isfinite(r.vz) || r.id == 0) continue;
         g_worldIn.push_back(r);
         g_worldInTimes.push_back(h.timeMs);
     }
@@ -2337,15 +2521,17 @@ bool copyPose(const Copy& c, double target, CopySnap& out) {
             const CopySnap &a = q[i], &b = q[i + 1];
             float k = b.time > a.time ? (float)((target - a.time) / (b.time - a.time)) : 1.f;
             out = {target, a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k,
-                   lerpAngle(a.heading, b.heading, k), lerpAngle(a.pitch, b.pitch, k), lerpAngle(a.roll, b.roll, k)};
-            if (b.time > a.time) {
-                float dt = (float)((b.time - a.time) / 1000.0);
-                out.vx = (b.x - a.x) / dt; out.vy = (b.y - a.y) / dt; out.vz = (b.z - a.z) / dt;
-            }
+                   lerpAngle(a.heading, b.heading, k), lerpAngle(a.pitch, b.pitch, k), lerpAngle(a.roll, b.roll, k),
+                   a.vx + (b.vx - a.vx) * k, a.vy + (b.vy - a.vy) * k, a.vz + (b.vz - a.vz) * k};
             return true;
         }
-    out = target < q.front().time ? q.front() : q.back();
-    out.vx = out.vy = out.vz = 0;  // past the last list: it waits there rather than drive on blind
+    if (target < q.front().time) { out = q.front(); return true; }
+    // Past the last list (a late packet): it drives on at its speed for half a second, then waits. Stopped at once,
+    // it jumped ahead when the next list came.
+    out = q.back();
+    float s = (float)(std::min(target - out.time, 500.0) / 1000.0);
+    out.x += out.vx * s; out.y += out.vy * s; out.z += out.vz * s;
+    if (target - out.time > 500.0) out.vx = out.vy = out.vz = 0;
     return true;
 }
 
@@ -2367,7 +2553,7 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
     pos.x = s.x; pos.y = s.y; pos.z = s.z;
     if (c.kind == WORLD_VEHICLE) {
         if (c.dead) return;
-        steer(c.e, pos, s.pitch, s.roll, s.heading, s.vx, s.vy, s.vz);
+        steer(c.e, c.steer, pos, s.pitch, s.roll, s.heading, s.vx, s.vy, s.vz, t);
         bool siren = (c.flags & WORLD_SIREN) != 0;
         if (siren != c.siren) {
             // shortcut: GTA VI has no known native that switches a siren on; this one makes traffic give way, and
@@ -2393,39 +2579,28 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
         ENTITY::SET_ENTITY_COORDS(c.e, pos, FALSE, FALSE, FALSE, FALSE, 0.0f);
         c.seated = false;
     }
-    c.vx += (s.vx - c.vx) * 0.3f;  // the real one's speed, from the host's lists, lightly smoothed
-    c.vy += (s.vy - c.vy) * 0.3f;
-    float speed = std::sqrt(c.vx * c.vx + c.vy * c.vy);
-    Vector3 at = ENTITY::GET_ENTITY_COORDS(c.e, FALSE);
-    float gap = std::sqrt((at.x - pos.x) * (at.x - pos.x) + (at.y - pos.y) * (at.y - pos.y));
-    if (speed > 0.6f && gap < 2.0f) {  // walking, as the partner's body does (follow)
-        if (!c.walking) { ENTITY::FREEZE_ENTITY_POSITION(c.e, FALSE); c.walking = true; c.nextTask = 0; }
-        if (t >= c.nextTask) {
-            Vector3 ahead;
-            ahead.x = pos.x + c.vx; ahead.y = pos.y + c.vy; ahead.z = pos.z;
-            TASK::TASK_GO_TO_COORD_ANY_MEANS(c.e, ahead, speed < 2.6f ? 1.0f : speed < 5.0f ? 2.0f : 3.0f, Entity{}, FALSE, 0, -1.0f);
-            c.nextTask = t + 250;
-        }
-    } else {
-        if (c.walking) { TASK::CLEAR_PED_TASKS(c.e, FALSE, FALSE); ENTITY::FREEZE_ENTITY_POSITION(c.e, TRUE); c.walking = false; }
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(c.e, pos, FALSE, FALSE, FALSE, -1.0f);
-        ENTITY::SET_ENTITY_HEADING(c.e, s.heading);
-    }
-    // The real one's weapon, and its shots: tracer and sound only, its hits come as HIT packets.
+    // The real one's weapon, and whom it fights: us, or the partner (their body here); anyone else, straight ahead.
     if (c.weapon != c.armed && t >= c.nextShot) {
         if (c.weapon && giveWeapon(c.e, c.weapon)) WEAPON::SET_CURRENT_PED_WEAPON(c.e, c.weapon, TRUE, 0, FALSE, FALSE, 0);
         c.armed = c.weapon;
     }
-    if ((c.flags & WORLD_SHOOTING) && c.armed && t >= c.nextShot) {
-        // At whom the real one fights: us, or the partner (their body here); anyone else, straight ahead.
-        Entity aim = (c.flags & WORLD_AT_RECEIVER) ? Entity(me) : (c.flags & WORLD_AT_SENDER) && g_body.valid() ? Entity(g_body) : Entity{};
-        Vector3 to = aim.valid() ? ENTITY::GET_ENTITY_COORDS(aim, FALSE) : at, from = at;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(c.e, FALSE), to = at;
+    bool shooting = (c.flags & WORLD_SHOOTING) && c.armed;
+    if (shooting) {
+        Entity foe = (c.flags & WORLD_AT_RECEIVER) ? Entity(me) : (c.flags & WORLD_AT_SENDER) && g_body.valid() ? Entity(g_body) : Entity{};
+        if (foe.valid()) to = ENTITY::GET_ENTITY_COORDS(foe, FALSE);
         float h = rad(s.heading);
-        float fx = -std::sin(h), fy = std::cos(h), tx = to.x - at.x, ty = to.y - at.y, tl = std::sqrt(tx * tx + ty * ty);
-        if (!aim.valid() || tl < 1.f) {
-            to.x = at.x + fx * 30.f; to.y = at.y + fy * 30.f; to.z = at.z;
-        }
-        from.x += fx * 0.6f; from.y += fy * 0.6f; from.z += 0.45f;
+        if (!foe.valid() || std::hypot(to.x - at.x, to.y - at.y) < 1.f) { to.x = at.x - std::sin(h) * 30.f; to.y = at.y + std::cos(h) * 30.f; to.z = at.z; }
+    }
+    // On its legs, as the partner's body (walk); raising its weapon while it shoots.
+    if (!c.walking) { ENTITY::FREEZE_ENTITY_POSITION(c.e, FALSE); c.walk = Walk{}; c.walking = true; }
+    walk(c.e, c.walk, pos, s.vx, s.vy, s.vz, rad(s.heading), shooting, to, t);
+    // Its shots: tracer and sound only, its hits come as HIT packets.
+    if (shooting && t >= c.nextShot) {
+        Vector3 from = at;
+        float dx = to.x - at.x, dy = to.y - at.y, l = std::hypot(dx, dy);
+        if (l > 0.1f) { from.x += dx / l * 0.6f; from.y += dy / l * 0.6f; }
+        from.z += 0.45f;
         MISC::SHOOT_SINGLE_BULLET_BETWEEN_COORDS(from, to, 0, TRUE, c.armed, c.e, TRUE, -1.0f, FALSE);
         c.nextShot = t + 250;
     }
@@ -2560,7 +2735,7 @@ void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const st
         c->seat = r.seat;
         c->seen = t;
         if (c->snaps.empty() || times[i] > c->snaps.back().time)
-            c->snaps.push_back({(double)times[i], r.x, r.y, r.z, r.heading, r.pitch, r.roll});
+            c->snaps.push_back({(double)times[i], r.x, r.y, r.z, r.heading, r.pitch, r.roll, r.vx, r.vy, r.vz});
         while (c->snaps.size() > 8) c->snaps.pop_front();
     }
     double target = t - offset - WORLD_DELAY_MS;
@@ -2693,7 +2868,7 @@ void sessionTick(Ped me, const View& v, uint32_t frames, uint32_t lateFrames) {
 
 void scriptMain() {
     logf("script started (ViceHook %06X, game %u)", getHookVersion(), getGameVersion());
-    double nextPose = 0, nextHello = 0, nextState = 0, nextShot = 0, nextWorld = 0, nextSession = 0;
+    double nextPose = 0, nextHello = 0, nextState = 0, nextShot = 0, nextWorld = 0, nextSession = 0, lastShot = -1e9;
     uint32_t frames = 0, lateFrames = 0;
     for (;;) {
         double t = nowMs();
@@ -2735,17 +2910,23 @@ void scriptMain() {
                 send(&full, sizeof(full), PACKET_STATE);
                 nextState = t + 250;
             }
-            if (held && t >= nextShot && PED::IS_PED_SHOOTING(me)) {
-                // Where it went: along the camera. shortcut: 80 m along the camera, not the point the bullet hit
+            // Where the camera looks, 80 m out: where shots go and where the weapon points.
+            // shortcut: 80 m along the camera, not the point the bullet hit
+            Vector3 aimAt;
+            {
                 Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD(), r = CAM::GET_GAMEPLAY_CAM_ROT(2);
                 float pitch = rad(r.x), yaw = rad(r.z);
+                aimAt.x = cam.x - std::sin(yaw) * std::cos(pitch) * 80.f;
+                aimAt.y = cam.y + std::cos(yaw) * std::cos(pitch) * 80.f;
+                aimAt.z = cam.z + std::sin(pitch) * 80.f;
+            }
+            if (held && t >= nextShot && PED::IS_PED_SHOOTING(me)) {
                 ShotPacket sh{};
                 sh.weapon = held;
-                sh.x = cam.x - std::sin(yaw) * std::cos(pitch) * 80.f;
-                sh.y = cam.y + std::cos(yaw) * std::cos(pitch) * 80.f;
-                sh.z = cam.z + std::sin(pitch) * 80.f;
+                sh.x = aimAt.x; sh.y = aimAt.y; sh.z = aimAt.z;
                 send(&sh, sizeof(sh), PACKET_SHOT);
                 nextShot = t + 60;
+                lastShot = t;
             }
             if (t >= nextPose) {
                 PosePacket ps{};
@@ -2773,6 +2954,12 @@ void scriptMain() {
                     if (ENTITY::IS_ENTITY_DEAD(car)) ps.flags |= POSE_WRECKED;
                 }
                 if (PED::IS_PED_DEAD_OR_DYING(me, TRUE)) ps.flags |= POSE_DEAD;
+                Vector3 vel = speedOf(car.valid() ? Entity(car) : Entity(me));
+                ps.vx = vel.x; ps.vy = vel.y; ps.vz = vel.z;
+                if (held && !car.valid() && (CAM::IS_AIM_CAM_ACTIVE() || t - lastShot < 800)) {
+                    ps.motion |= MOTION_AIM;
+                    ps.ax = aimAt.x; ps.ay = aimAt.y; ps.az = aimAt.z;
+                }
                 send(&ps, sizeof(ps), PACKET_POSE);
                 nextPose = t + 50;  // 20 times a second
             }

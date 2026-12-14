@@ -4,7 +4,7 @@
 #include <cstdint>
 
 constexpr uint32_t PROTOCOL_MAGIC = 0x4E4F444C;  // "LDON"
-constexpr uint8_t PROTOCOL_VERSION = 4;
+constexpr uint8_t PROTOCOL_VERSION = 5;  // 5 (0.5.2): poses and world records carry their velocity, poses the aim
 constexpr uint8_t PACKET_HELLO = 1;    // player name, character and colour, once a second
 constexpr uint8_t PACKET_POSE = 2;     // position and heading, 20 times a second
 constexpr uint8_t PACKET_BYE = 3;      // leaving (the plugin unloads)
@@ -47,7 +47,11 @@ struct PosePacket {
     uint8_t flags;
     uint64_t vehicle;     // in a vehicle: its model key, and x..heading are the vehicle's; else 0
     float pitch, roll;    // the vehicle's GET_ENTITY_ROTATION (order 2), degrees
+    float vx, vy, vz;     // m/s, GET_ENTITY_SPEED_VECTOR of the player or its vehicle: the receiver moves the copy by it
+    float ax, ay, az;     // where the weapon points, while MOTION_AIM
+    uint8_t motion;       // MOTION_* bits
 };
+constexpr uint8_t MOTION_AIM = 1;  // weapon raised (aim camera, or a shot in the last moments)
 struct ChatPacket {
     char text[CHAT_MAX];  // UTF-8, zero-terminated
 };
@@ -102,7 +106,7 @@ struct HitPacket {
     uint16_t reserved;
 };
 constexpr uint16_t HIT_YOUR_CAR = 0xFFFF;
-constexpr int WORLD_PER_PACKET = 25;  // 8 + 8 + 25 x 44 = 1116 bytes: under the 1200 a VPN tunnel carries whole
+constexpr int WORLD_PER_PACKET = 20;  // 8 + 8 + 20 x 56 = 1136 bytes: under the 1200 a VPN tunnel carries whole
 struct WorldHeader {
     uint32_t timeMs;      // host's clock
     uint8_t count;        // WorldEntity records that follow
@@ -120,6 +124,7 @@ struct WorldEntity {
     uint16_t vehicle;     // peds: the id of the vehicle it sits in, 0 on foot
     int8_t seat;          // and its seat (-1 the driver)
     uint8_t reserved;
+    float vx, vy, vz;     // m/s, GET_ENTITY_SPEED_VECTOR
 };
 constexpr uint8_t WORLD_PED = 1, WORLD_VEHICLE = 2;
 // Ignored by a 0.4.0 plugin (an unknown type), so it needs no new protocol version.
@@ -141,7 +146,7 @@ struct InfoPacket {
     uint8_t flags;
 };
 #pragma pack(pop)
-static_assert(sizeof(PacketHeader) == 8 && sizeof(HelloPacket) == 44 && sizeof(PosePacket) == 37 && sizeof(InfoPacket) == 35 && sizeof(ChatPacket) == 96 &&
+static_assert(sizeof(PacketHeader) == 8 && sizeof(HelloPacket) == 44 && sizeof(PosePacket) == 62 && sizeof(InfoPacket) == 35 && sizeof(ChatPacket) == 96 &&
               sizeof(StatePacket) == 8 && sizeof(ShotPacket) == 16 && sizeof(HitPacket) == 12 &&
-              sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 44 && sizeof(PingPacket) == 24 && sizeof(SayPacket) == 100 &&
+              sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 56 && sizeof(PingPacket) == 24 && sizeof(SayPacket) == 100 &&
               sizeof(DuelPacket) == 20 && sizeof(HeistPacket) == 20 && sizeof(AckPacket) == 4 && sizeof(WeatherState) == 12, "protocol layout");
