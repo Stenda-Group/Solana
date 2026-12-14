@@ -20,6 +20,7 @@ constexpr uint8_t PACKET_WORLD = 11;   // host to guest: the people and vehicles
 constexpr uint8_t PACKET_DUEL = 13;    // a duel step (DUEL_*), sent again until acknowledged
 constexpr uint8_t PACKET_ACK = 14;     // "got it": the id of a chat line, a duel or a heist step
 constexpr uint8_t PACKET_HEIST = 15;   // a heist step (HEIST_*), sent again until acknowledged
+constexpr uint8_t PACKET_LOOK = 16;    // a vehicle's parts (paint, rims, tints...), so that copies look the same (since 0.5.4; ignored before)
 constexpr uint8_t POSE_IN_VEHICLE = 1;
 constexpr uint8_t POSE_DEAD = 2;       // the player is dead or dying
 constexpr uint8_t POSE_IN_YOUR_CAR = 4; // sitting in the receiver's own vehicle (x..z: where); the seat in POSE_SEAT bits
@@ -140,6 +141,15 @@ constexpr uint8_t WORLD_DEAD = 1, WORLD_SHOOTING = 2, WORLD_SIREN = 4;
 constexpr uint8_t WORLD_AT_SENDER = 8;     // fighting the sender's own player
 constexpr uint8_t WORLD_AT_RECEIVER = 16;  // fighting the receiver's character (its body in the sender's game)
 // The host sends its people and traffic; the guest, near the host, only the police after it (they live in its game).
+// PACKET_LOOK: every part a vehicle has (ViceHook getVehicleParts), sent again every few seconds (UDP may lose it).
+constexpr int LOOK_MAX = 60;
+struct LookPacket {
+    uint16_t id;          // LOOK_MY_CAR: the sender's own car; else one of the host's vehicles (WorldEntity.id)
+    uint8_t count;        // parts that follow
+    uint8_t reserved;
+    uint32_t parts[LOOK_MAX];
+};
+constexpr uint16_t LOOK_MY_CAR = 0;
 struct InfoPacket {
     char name[NAME_MAX];  // the host's name
     uint8_t players;      // in the session, host included
@@ -150,4 +160,4 @@ struct InfoPacket {
 static_assert(sizeof(PacketHeader) == 8 && sizeof(HelloPacket) == 44 && sizeof(PosePacket) == 62 && sizeof(InfoPacket) == 35 && sizeof(ChatPacket) == 96 &&
               sizeof(StatePacket) == 8 && sizeof(ShotPacket) == 16 && sizeof(HitPacket) == 12 &&
               sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 56 && sizeof(PingPacket) == 24 && sizeof(SayPacket) == 100 &&
-              sizeof(DuelPacket) == 20 && sizeof(HeistPacket) == 20 && sizeof(AckPacket) == 4 && sizeof(WeatherState) == 12, "protocol layout");
+              sizeof(DuelPacket) == 20 && sizeof(HeistPacket) == 20 && sizeof(AckPacket) == 4 && sizeof(WeatherState) == 12 && sizeof(LookPacket) == 244, "protocol layout");

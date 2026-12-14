@@ -440,6 +440,12 @@ void rendezvousTick() {
 
 std::atomic<bool> g_cheatsAllowed{false};  // guest: the host's word on ViceMenu, false until it comes
 void receiveWorld(const char* data, int size, double t);
+// Vehicle parts received (PACKET_LOOK), by vehicle (LOOK_MY_CAR: the partner's own car), under g_peerLock.
+struct LookIn {
+    std::vector<uint32_t> parts;
+    uint32_t version = 0;  // bumped when they change, so the fiber puts them on again
+};
+std::unordered_map<uint16_t, LookIn> g_looksIn;
 void queueWorldHit(const HitPacket& p);
 DWORD WINAPI receiveThread(LPVOID) {
     char buf[1500];
@@ -486,6 +492,7 @@ DWORD WINAPI receiveThread(LPVOID) {
             if (!free || h.type != PACKET_HELLO) continue;  // one seat for now
             g_peer = Peer{};
             g_peer.known = true;
+            g_looksIn.clear();
             if (S.host) {  // a new game: a new id, that the pings hand to the guest
                 uint64_t id = 0;
                 while (!id) id = ((uint64_t)rand() << 48) ^ ((uint64_t)rand() << 32) ^ ((uint64_t)rand() << 16) ^ (uint64_t)rand() ^ wallMs();
@@ -606,6 +613,14 @@ DWORD WINAPI receiveThread(LPVOID) {
             ++g_peer.hitsIn;
             if (p.target == 0 || p.target == HIT_YOUR_CAR) { if (g_peer.hits.size() < 16) g_peer.hits.push_back(p); }
             else queueWorldHit(p);
+        } else if (h.type == PACKET_LOOK && n >= (int)(sizeof(PacketHeader) + 4)) {
+            LookPacket p{};
+            memcpy(&p, buf + sizeof(PacketHeader), std::min((size_t)(n - (int)sizeof(PacketHeader)), sizeof(p)));
+            if (p.count > LOOK_MAX || n < (int)(sizeof(PacketHeader) + 4 + 4 * p.count)) continue;
+            if (g_looksIn.size() > 600) g_looksIn.clear();  // the host's numbers only grow: forget the old ones now and then
+            LookIn& L = g_looksIn[p.id];
+            std::vector<uint32_t> parts(p.parts, p.parts + p.count);
+            if (parts != L.parts) { L.parts.swap(parts); ++L.version; }
         } else if (h.type == PACKET_WORLD) {
             receiveWorld(buf + sizeof(PacketHeader), n - (int)sizeof(PacketHeader), t);
         } else if (h.type == PACKET_BYE) {
@@ -816,7 +831,48 @@ void removeEntity(Entity& e) {
     e = Entity{};
 }
 
+// ---- spawning without stopping the mod ------------------------------------
+// ViceHook's spawn waits, frame after frame, in the calling script until the game has streamed the model in. Called
+// from scriptMain, the whole mod stood still meanwhile: no pose sent (the guest's body jerked in the host's game,
+// silences of 400-600 ms), the copies frozen, the partner's car "full bug" the moment they got in (14/12/2026).
+// A second script of ours does that waiting. Both run as fibers on the game's script thread, one after the other,
+// so these queues need no lock.
+struct SpawnJob {
+    uint16_t id;      // the copy's (the host's number), or JOB_PARTNER_CAR
+    uint8_t kind;     // WORLD_PED or WORLD_VEHICLE
+    uint64_t model;
+    Vector3 pos;
+    float heading;
+    Entity e;
+    bool ok;
+};
+constexpr uint16_t JOB_PARTNER_CAR = 0;  // the host's numbers start at 1
+std::deque<SpawnJob> g_spawnTodo, g_spawnDone;
+int g_spawnBusy = 0;  // taken by the spawner, not done yet
+
+void spawnerMain() {
+    for (;;) {
+        if (!g_spawnTodo.empty()) {
+            SpawnJob j = g_spawnTodo.front();
+            g_spawnTodo.pop_front();
+            ++g_spawnBusy;
+            j.ok = j.kind == WORLD_VEHICLE ? spawnVehicle(j.model, j.pos, j.heading, &j.e) : spawnPed(j.model, j.pos, j.heading, &j.e);
+            --g_spawnBusy;
+            g_spawnDone.push_back(j);
+        }
+        WAIT(0);
+    }
+}
+
+bool spawnQueued(uint16_t id) {
+    for (const SpawnJob& j : g_spawnTodo) if (j.id == id) return true;
+    return false;
+}
+
 bool g_carWrecked = false;
+uint64_t g_carWanted = 0;  // the model the partner drives now, 0 on foot: a spawned car of another model is not kept
+bool g_carAsked = false;   // the partner's car is with the spawner
+uint32_t g_carLookVersion = 0;  // of the parts put on the partner's car (applyLooks)
 int g_carHealth = -1;     // the partner car's health as last read (vehicleHit)
 float g_carBody = 1; // the partner's car blew up in their game, and so did our copy
 
@@ -832,6 +888,7 @@ void stepOutOf(Vehicle car) {
 }
 
 void leaveCar() {
+    g_carWanted = 0;  // a car still with the spawner goes when it comes
     if (!g_car.valid()) return;
     stepOutOf(g_car);
     // Out of the seat first: hidden with the car, the body would stay in it, invisible, with its name floating.
@@ -956,25 +1013,38 @@ void damageVehicle(Vehicle car, int amount, Entity by) {
     logf("a vehicle took %d in the partner's game: body %.2f -> %.2f", amount, body, left);
 }
 
+// The spawner's answer for the partner's car.
+void partnerCarMade(SpawnJob& j) {
+    g_carAsked = false;
+    if (!j.ok) {
+        logf("the game refused the partner's vehicle 0x%016llX; retrying in 5 s", (unsigned long long)j.model);
+        g_nextCarTry = nowMs() + 5000;
+        return;
+    }
+    if (g_car.valid() || j.model != g_carWanted) { removeEntity(j.e); return; }  // out of it, or in another one by now
+    Vehicle c = j.e;
+    g_car = c;
+    g_carSteer = Steer{};
+    g_carModel = j.model;
+    g_carHealth = -1;
+    VEHICLE::SET_VEHICLE_ENGINE_ON(c, TRUE, TRUE, FALSE);
+    // The driver's door stays shut: a player opening it would pull the partner's body out of the seat.
+    VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(c, 0, 2);
+    g_carLookVersion = 0;  // its parts go on again (applyLooks)
+    logf("partner vehicle created (model 0x%016llX)", (unsigned long long)j.model);
+}
+
 // In a vehicle: the same model, driven by the partner's poses, with the body at the wheel.
 void drive(const View& v, const Vector3& pos) {
     if (g_car.valid() && (!ENTITY::DOES_ENTITY_EXIST(g_car) || g_carModel != v.vehicle)) leaveCar();
     if (!g_car.valid()) {
-        if (nowMs() < g_nextCarTry) return;
-        Vehicle c;
-        if (!spawnVehicle(v.vehicle, pos, v.heading, &c)) {
-            logf("the game refused the partner's vehicle 0x%016llX; retrying in 5 s", (unsigned long long)v.vehicle);
-            g_nextCarTry = nowMs() + 5000;
-            return;
+        g_carWanted = v.vehicle;
+        // Asked of the spawner (above); partnerCarMade takes it. Meanwhile the body stays as it is.
+        if (nowMs() >= g_nextCarTry && !g_carAsked) {
+            g_spawnTodo.push_front({JOB_PARTNER_CAR, WORLD_VEHICLE, v.vehicle, pos, v.heading, Entity{}, false});
+            g_carAsked = true;
         }
-        g_car = c;
-        g_carSteer = Steer{};
-        g_carModel = v.vehicle;
-        g_carHealth = -1;
-        VEHICLE::SET_VEHICLE_ENGINE_ON(c, TRUE, TRUE, FALSE);
-        // The driver's door stays shut: a player opening it would pull the partner's body out of the seat.
-        VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(c, 0, 2);
-        logf("partner vehicle created (model 0x%016llX)", (unsigned long long)v.vehicle);
+        return;
     }
     if (!g_seated) {
         if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
@@ -2301,6 +2371,7 @@ struct Tracked {
     Entity e;
     uint16_t id;
     double seen;
+    double lookSent = 0;  // when its parts last went (PACKET_LOOK)
 };
 std::vector<Tracked> g_tracked;
 uint16_t g_nextWorldId = 1;
@@ -2312,7 +2383,7 @@ uint16_t worldId(const Entity& e, double t) {
         if (k.e == e) { k.seen = t; return k.id; }
     uint16_t id = g_nextWorldId++;
     if (g_nextWorldId == 0) g_nextWorldId = 1;
-    g_tracked.push_back({e, id, t});
+    g_tracked.push_back({e, id, t, 0});
     return id;
 }
 
@@ -2470,6 +2541,9 @@ struct Copy {
     // the fiber's side
     Entity e;
     bool dead = false, walking = false, seated = false, siren = false, taken = false;
+    bool pending = false;  // with the spawner
+    double fadeFrom = -1;  // when it was made: it fades in rather than popping up
+    uint32_t lookVersion = 0;  // of the parts put on it (g_looksIn)
     uint32_t armed = 0;
     float vx = 0, vy = 0;
     double nextTask = 0, nextShot = 0, downAt = 0;
@@ -2742,6 +2816,86 @@ void guestWorld(Ped me, const View& v) {
     updateCopies(me, t, in, times, offset);
 }
 
+// What the spawner made since the last frame: each goes to its copy, or away if nobody wants it any more.
+void collectSpawns(double t) {
+    while (!g_spawnDone.empty()) {
+        SpawnJob j = g_spawnDone.front();
+        g_spawnDone.pop_front();
+        if (j.id == JOB_PARTNER_CAR) { partnerCarMade(j); continue; }
+        Copy* c = copyOf(j.id);
+        if (c && !spawnQueued(j.id)) c->pending = false;
+        if (!j.ok) { if (c) c->seen = 0; continue; }  // dropped; the next list brings it back
+        if (!c || c->taken || c->e.valid() || c->model != j.model) { removeEntity(j.e); continue; }
+        c->e = j.e;
+        c->downAt = 0;
+        c->dead = c->walking = c->seated = false;
+        c->armed = 0;
+        prepareCopy(*c);
+        if (!c->e.valid()) continue;
+        ENTITY::SET_ENTITY_ALPHA(c->e, 40, FALSE);
+        c->fadeFrom = t;
+        c->lookVersion = 0;
+    }
+}
+
+// ---- vehicle looks (PACKET_LOOK) ------------------------------------------
+// The same model is not the same car: paint, rims and tints are parts (ViceHook getVehicleParts), drawn by each game
+// on its own, so a copy wore other colours than the real car (14/12/2026). Each side sends the parts of its own car,
+// the host those of the vehicles it shares; the receiver puts them all on (addVehiclePart replaces within a slot).
+
+void sendLook(uint16_t id, Vehicle car) {
+    LookPacket p{};
+    int n = getVehicleParts(car, p.parts, LOOK_MAX);
+    if (n < 0) return;  // ViceHook.log says why
+    p.id = id;
+    p.count = (uint8_t)std::min(n, LOOK_MAX);
+    send(&p, 4 + 4 * p.count, PACKET_LOOK);
+}
+
+void lookTick(Ped me, double t) {
+    static double nextMine = 0, nextShared = 0;
+    if (t >= nextMine) {  // our own car, every 2 s while in it: the partner may have come later, or lost one
+        nextMine = t + 2000;
+        if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) sendLook(LOOK_MY_CAR, PED::GET_VEHICLE_PED_IS_USING(me, FALSE));
+    }
+    if (!S.host || t < nextShared) return;
+    nextShared = t + 100;
+    // One shared vehicle every 100 ms: one never sent first, then the one sent longest ago (again after 5 s).
+    Tracked* pick = nullptr;
+    for (Tracked& k : g_tracked)
+        if (t - k.seen < 1000 && t - k.lookSent > 5000 && (!pick || k.lookSent < pick->lookSent) &&
+            ENTITY::DOES_ENTITY_EXIST(k.e) && ENTITY::IS_ENTITY_A_VEHICLE(k.e))
+            pick = &k;
+    if (!pick) return;
+    pick->lookSent = t;
+    sendLook(pick->id, pick->e);
+}
+
+// One car a frame gets the parts it lacks.
+void applyLooks() {
+    auto latest = [](uint16_t id, std::vector<uint32_t>& parts, uint32_t& version) {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        auto it = g_looksIn.find(id);
+        if (it == g_looksIn.end()) return false;
+        parts = it->second.parts;
+        version = it->second.version;
+        return true;
+    };
+    std::vector<uint32_t> parts;
+    uint32_t version = 0;
+    if (g_car.valid() && latest(LOOK_MY_CAR, parts, version) && version != g_carLookVersion) {
+        for (uint32_t part : parts) addVehiclePart(g_car, part);
+        g_carLookVersion = version;
+        return;
+    }
+    for (Copy& c : g_copies) {
+        if (c.kind != WORLD_VEHICLE || !c.e.valid() || c.dead || !latest(c.id, parts, version) || version == c.lookVersion) continue;
+        for (uint32_t part : parts) addVehiclePart(c.e, part);
+        c.lookVersion = version;
+        return;
+    }
+}
+
 // The partner's list into our copies: the host's people and traffic for the guest, the guest's police for the host.
 void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const std::vector<uint32_t>& times, double offset) {
     for (size_t i = 0; i < in.size(); ++i) {
@@ -2766,7 +2920,6 @@ void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const st
         while (c->snaps.size() > 8) c->snaps.pop_front();
     }
     double target = t - offset - WORLD_DELAY_MS;
-    int made = 0;
     for (size_t i = 0; i < g_copies.size();) {
         Copy& c = g_copies[i];
         if (c.taken) { g_copies.erase(g_copies.begin() + i); continue; }  // ours now: forgotten, not deleted
@@ -2776,20 +2929,19 @@ void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const st
         if (!copyPose(c, target, s)) continue;
         if (c.e.valid() && !ENTITY::DOES_ENTITY_EXIST(c.e)) c.e = Entity{};
         if (!c.e.valid()) {
-            if (made >= 1 || (c.flags & WORLD_DEAD)) continue;  // one a frame: each takes a few frames
+            // Two at a time with the spawner: each takes a few frames, and the nearest come first by the host's order.
+            if (c.pending || (c.flags & WORLD_DEAD) || g_spawnTodo.size() + g_spawnBusy >= 2) continue;
             if (c.vehicle && !(copyOf(c.vehicle) && copyOf(c.vehicle)->e.valid())) continue;  // its car first
             Vector3 pos;
             pos.x = s.x; pos.y = s.y; pos.z = s.z;
-            Entity e;
-            bool ok = c.kind == WORLD_VEHICLE ? spawnVehicle(c.model, pos, s.heading, &e) : spawnPed(c.model, pos, s.heading, &e);
-            ++made;
-            if (!ok) { c.seen = 0; continue; }  // dropped; the next list brings it back
-            c.e = e;
-            c.downAt = 0;
-            c.dead = c.walking = c.seated = false;
-            c.armed = 0;
-            prepareCopy(c);
-            if (!c.e.valid()) continue;
+            g_spawnTodo.push_back({c.id, c.kind, c.model, pos, s.heading, Entity{}, false});
+            c.pending = true;
+            continue;
+        }
+        if (c.fadeFrom >= 0) {
+            double k = (t - c.fadeFrom) / 600.0;
+            if (k >= 1) { ENTITY::RESET_ENTITY_ALPHA(c.e); c.fadeFrom = -1; }
+            else ENTITY::SET_ENTITY_ALPHA(c.e, 40 + (int)(k * 215), FALSE);
         }
         if ((c.flags & WORLD_DEAD) && !c.dead && c.kind == WORLD_VEHICLE) {  // destroyed in the host's game
             VEHICLE::EXPLODE_VEHICLE(c.e, TRUE, FALSE, Entity{});
@@ -3036,6 +3188,9 @@ void scriptMain() {
         if (v.posed) { bodyHits(me); follow(v); arm(v); hunted(me, v); }
         else hideBody();
         takeHits(me);
+        collectSpawns(t);
+        lookTick(me, t);
+        applyLooks();
         if (S.host) {
             if (v.posed && t >= nextWorld) { sendWorld(me, v, false); nextWorld = t + 100; }
             hostCopies(me);
@@ -3134,6 +3289,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
             logf("network closed: SolanaOnline will talk to nobody");
         }
         scriptRegister(module, scriptMain);
+        scriptRegister(module, spawnerMain);  // the waiting for models, apart (spawnerMain)
         keyboardHandlerRegister(onKey);
     } else if (reason == DLL_PROCESS_DETACH) {
         keyboardHandlerUnregister(onKey);
