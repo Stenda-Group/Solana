@@ -1,6 +1,6 @@
 # Builds Solana's multiplayer reference save, server\download\coop-save.zip, from one save container, in the
 # shape Saves.Pack writes (the container's folder, then what it holds). Then: bash server/tools/deployer.sh download/coop-save.zip
-# Default: Julien's 100 % save, the manual save of LarpCity's "data-leonida" profile.
+# Default: the 100 % save chosen for Solana, the manual save of LarpCity's "data-leonida" profile.
 # (Windows PowerShell reads this file as ANSI: no accented letter in it, the path is built from where Solana is.)
 param([string]$Container = '')
 $ErrorActionPreference = 'Stop'

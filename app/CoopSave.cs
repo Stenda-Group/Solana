@@ -1,6 +1,6 @@
 namespace Solana;
 
-// Solana's reference save for multiplayer: a 100 % game (Julien's, chosen on 14/12/2026), the same for every player.
+// Solana's reference save for multiplayer: a 100 % game (chosen on 14/12/2026), the same for every player.
 // Taken from Solana's site at each multiplayer game; the last one taken is kept beside the settings for when the site
 // does not answer. Saves.Unpack checks what arrives, as for any save that comes from elsewhere.
 // The zip on the site: the container's folder and its files, as Saves.Pack writes them (tools\coop-save.ps1).
