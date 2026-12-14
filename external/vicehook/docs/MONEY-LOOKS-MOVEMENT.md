@@ -3,10 +3,11 @@
 Status (2026-12-10): ViceHook 0.5.0 uses sections 1 and 2. Under VIctory, `addStoryCash()` / the console's `cash`
 runs the same cheat body (from any heap object of the cheat menu type, 0xC3607FD5:T829): carried cash $146 -> $20,000.
 The Looks page adds recipes directly: the paint changed on each add, with no remove needed, and
-`0x5F92584040AFFA8B(vehicle, slot)` answered -1 for every slot tried, so there is no read-back.
+`0x5F92584040AFFA8B(vehicle, slot)` answered -1 for every slot tried. (2026-12-11: that is not a parts native. A
+vehicle's parts are read from its part component since ViceHook 0.9.0: docs/research/vehicle-parts.md.)
 
-Original status (2026-12-08): **notes only, no code.** Money now works in VI Menu, under larp (section 1). README lists these as "Not possible yet": money and
-vehicle colours. Fast run and super jump do work in ViceHook. These are findings from
+Original status (2026-12-08): **notes only, no code.** Money now works in VI Menu, under larp (section 1). The README now lists them as features: money, vehicle
+colours, fast run and super jump. These are findings from
 [VI Menu](https://github.com/Geckomacabre/VIMenu), which runs on the [larp](https://git.larpcity.xyz/larpcity/larp)
 layer. They're offered here in case they save you some digging.
 
@@ -121,9 +122,14 @@ story item catalogue (`catalog_sp`), not in the vehicle part data:
 - **Wheels: no names.** Options 4-14 are not rim styles but lists of wheel bones (`wheels.zmt` struct `165ed3cd`;
   wheel_lf `c5632281`, wheel_rf `07f7a965`, wheel_lr `6512e1d6`, wheel_rr `638be088`): all four, the front pair, the
   rear pair, single wheels and the four three-wheel sets. Whether a set means wheels kept or taken off was not
-  checked, so ViceMenu keeps them numbered. Options 1-3 hold values with no name. Real rims are likely the slot hashed
-  from "rims" (`5fbd8e4d`): 587 parts, 471 of them named by the game's text; the save editor's scan lists only 2 of
-  them, for a reason not yet found.
+  checked, so ViceMenu keeps them numbered. Options 1-3 hold values with no name. Real rims are the slot hashed
+  from "rims" (`5fbd8e4d`).
+- **Rims (0.6.1).** `wheels.zmt` holds 586 recipes (struct `0caef606`) whose slot field (+0x0c, member `37a6f9ef`) is
+  `5fbd8e4d`; the field at +0x18 (member `7a5c560d`) splits them into about 20 unnamed groups. 475 of them are the
+  part (`#6c42f444`) of a `catalog_sp` item, and that item's name text in `idb_vehiclemod` names the rim (such as
+  "Davis Straight Wire Rims"; `~case_lower~s~case_end~` is a lower-case "s", as in "10s Sport Rims"). ViceMenu offers
+  those 475 through the same add-a-part native as the other looks. The save editor's vehparts.json lists only 2 of
+  them, so `tools/spawnlist.py` takes the rims from the names table instead.
 
 ## 3. Run speed (`SET_PED_MOVE_RATE_OVERRIDE`)
 

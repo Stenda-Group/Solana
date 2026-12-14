@@ -9,13 +9,28 @@
 #   wanted=N (guest ou host) : le faux partenaire est recherché au niveau N ; en host, il relève les policiers
 #   que l'invité lui envoie (listes WORLD de l'invité)
 #   py fakepeer.py host SECONDS          : écoute 127.0.0.1:27351, rejoue world.jsonl vers l'invité, note ses HIT
+#   chat (guest) : répond « reçu : … » à chaque ligne de chat (avec accusé de réception)
+#   duel (guest) : défie l'hôte au bout de 6 s, accepte toute invitation ; en duel, lui retire 40 de vie
+#   far          : reste immobile à 15 m au nord de l'hôte (pour voir l'étiquette)
+#   heist        : braque un magasin à côté de l'hôte au bout de 8 s, prend 300 $ puis 450 $, s'en sort à 25 s
+#   toutes les 1,5 s et se déclare à terre toutes les 9 s (pour voir le score bouger)
 #   lossy (guest) : perd une pose sur dix ; le guest répond aux pings et écrit son journal de partie dans
 #   fake_session.log, au format de SolanaSession.log (pour essayer net_report.php avec deux côtés)
 import json, math, random, socket, struct, sys, time
 
 MAGIC, VER = 0x4E4F444C, 4
 WANTED = 0  # wanted=N sur la ligne de commande : le faux partenaire se dit recherché
-HELLO, POSE, BYE, STATE, HIT, WORLD, PING = 1, 2, 3, 7, 10, 11, 12
+HELLO, POSE, BYE, CHAT, STATE, HIT, WORLD, PING, DUEL, ACK, HEIST = 1, 2, 3, 6, 7, 10, 11, 12, 13, 14, 15
+DUEL_S = struct.Struct('<HBBBBHfff')
+HEIST_S = struct.Struct('<HBBifff')
+rid = random.randrange(65536)
+def reliable_id():
+    global rid
+    rid = (rid + 1) & 0xFFFF
+    return rid
+def duel_pkt(op, a=0, b=0): return pkt(DUEL, DUEL_S.pack(reliable_id(), op, a, b, 0, 0, 0, 0, 0))
+def heist_pkt(op, amount=0, ok=0, x=0, y=0, z=0): return pkt(HEIST, HEIST_S.pack(reliable_id(), op, ok, amount, x, y, z))
+def say(text): return pkt(CHAT, text.encode()[:95].ljust(96, b'\0') + struct.pack('<HH', reliable_id(), 0))
 PING_S = struct.Struct('<IIIIQ')
 def wall(): return int(time.time() * 1000)
 LUCIA = 0x6B13B6B43F959856
@@ -54,8 +69,21 @@ def guest(seconds, opts):
     lists = 0; records = 0; hit_sent = False; ids = {}
     png = {'sent': 0, 'at': 0.0, 'session': 0, 'rtt': -1, 'clock': 0, 'rx': 0, 'next': 0.0}
     slog = open(__import__('os').path.join(here, 'fake_session.log'), 'w')
+    heist_done = set()
+    duel = {'asked': False, 'fight': 0.0, 'next_hit': 0.0, 'next_down': 0.0}
     while time.monotonic() < end:
         t = time.monotonic()
+        if 'duel' in opts and pos and not duel['asked'] and t > start + 6:
+            duel['asked'] = True; s.sendto(duel_pkt(1), host); print('DUEL invitation sent')
+        if 'heist' in opts and pos:
+            for at, msg in ((8, heist_pkt(1, 0, 0, pos[0] + 30, pos[1], pos[2])), (13, heist_pkt(2, 300)), (17, heist_pkt(2, 450)), (25, heist_pkt(3, 750, 1))):
+                if at not in heist_done and t > start + at:
+                    heist_done.add(at); s.sendto(msg, host); print('HEIST step sent at', at)
+        if duel['fight'] and t > duel['fight']:
+            if t >= duel['next_hit']:
+                duel['next_hit'] = t + 1.5; s.sendto(pkt(HIT, struct.pack('<IIHH', 40, 0, 0, 0)), host)
+            if t >= duel['next_down']:
+                duel['next_down'] = t + 9; s.sendto(duel_pkt(4), host); print('DUEL down sent')
         if t >= png['next']:
             png['next'] = t + 1
             hold = int((t - png['at']) * 1000) if png['sent'] else 0
@@ -76,6 +104,9 @@ def guest(seconds, opts):
                 s.sendto(pose(centre[0] + 12 * math.cos(a), centre[1] + 12 * math.sin(a), centre[2], h, 1, CAR), host)
             elif 'ride' in opts:
                 s.sendto(pose(pos[0], pos[1], pos[2], pos[3], 4 | ((0 + 2) << 4)), host)
+            elif 'far' in opts:  # fixed, 15 m north of where the host first stood: to see the name tag
+                centre = centre or pos
+                s.sendto(pose(centre[0], centre[1] + 15, centre[2], 180), host)
             else:
                 p = pose(pos[0] + 2.5, pos[1], pos[2], pos[3])
                 if 'lossy' not in opts or random.random() >= 0.1: s.sendto(p, host)
@@ -117,6 +148,24 @@ def guest(seconds, opts):
             png['sent'] = sent; png['at'] = time.monotonic()
         elif kind == POSE:
             _, x, y, z, h = struct.unpack_from('<Iffff', data, 8); pos = (x, y, z, h)
+        elif kind == CHAT:
+            text = data[8:104].split(b'\0')[0].decode('utf-8', 'replace')
+            if len(data) >= 108: s.sendto(pkt(ACK, struct.pack('<HH', struct.unpack_from('<H', data, 104)[0], 0)), host)
+            print('CHAT', text)
+            if 'chat' in opts: s.sendto(say('reçu : ' + text), host)
+        elif kind == DUEL:
+            rid_in, op, a, b, _, _, x, y, z = DUEL_S.unpack_from(data, 8)
+            s.sendto(pkt(ACK, struct.pack('<HH', rid_in, 0)), host)
+            print('DUEL op %d a %d b %d at %.0f %.0f %.0f' % (op, a, b, x, y, z))
+            if op == 1 and 'duel' in opts: s.sendto(duel_pkt(2, 1), host)  # oui
+            if op == 3: duel['fight'] = t + 3; duel['next_down'] = t + 12
+            if op == 6: duel['fight'] = 0.0
+        elif kind == HEIST:
+            rid_in, op, ok, amount, x, y, z = HEIST_S.unpack_from(data, 8)
+            s.sendto(pkt(ACK, struct.pack('<HH', rid_in, 0)), host)
+            print('HEIST op %d ok %d amount %d at %.0f %.0f %.0f' % (op, ok, amount, x, y, z))
+        elif kind == ACK:
+            print('ACK', struct.unpack_from('<H', data, 8)[0])
         elif kind == HIT:
             hits_in += 1
             if not quiet: print('HIT on us', struct.unpack_from('<IIHH', data, 8))

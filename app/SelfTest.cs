@@ -147,6 +147,38 @@ static class SelfTest
             var lost = ConnectionTest.Run("127.0.0.1", hostPort, "", _ => { });
             Check("connection test: a host that answers is found, a silent one is said", found.Ok && found.Name == "Hôte" && !lost.Ok && lost.Why == "no_answer", $"{found} {lost}");
         }
+        // The relay through a real Cloudflare quick tunnel (fetches cloudflared, a minute): only when asked.
+        if (Environment.GetEnvironmentVariable("SOLANA_RELAY_TEST") == "1")
+            using (var fakeHost = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
+            {
+                int hostPort = ((System.Net.IPEndPoint)fakeHost.Client.LocalEndPoint!).Port;
+                using var stop = new CancellationTokenSource();
+                _ = Task.Run(async () =>
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        var r = await fakeHost.ReceiveAsync(stop.Token);
+                        var info = new byte[8 + Protocol.NameMax + 3];
+                        r.Buffer.AsSpan(0, 8).CopyTo(info);
+                        info[5] = Protocol.Info;
+                        System.Text.Encoding.UTF8.GetBytes("Relais").CopyTo(info, 8);
+                        info[8 + Protocol.NameMax] = 1; info[9 + Protocol.NameMax] = 2;
+                        await fakeHost.SendAsync(info, r.RemoteEndPoint, stop.Token);
+                    }
+                });
+                var log = new List<string>();
+                using var host = new HostRelay(hostPort, l => { lock (log) log.Add(l); });
+                for (int i = 0; i < 240 && host.Url == null; i++) Thread.Sleep(500);
+                ConnectionTest.Result? through = null;
+                if (host.Url != null)
+                    for (int i = 0; i < 6 && through?.Ok != true; i++)  // a new quick tunnel takes a few seconds to answer everywhere
+                    {
+                        try { using var guest = new GuestRelay(host.Url, l => { lock (log) log.Add(l); }); through = ConnectionTest.Run("127.0.0.1", guest.Port, "", _ => { }); }
+                        catch (Exception e) { lock (log) log.Add(e.GetType().Name + ": " + e.Message); Thread.Sleep(5000); }
+                    }
+                stop.Cancel();
+                Check("relay: a host is reached through a Cloudflare quick tunnel", through?.Ok == true && through.Name == "Relais", $"{host.Url} {through} | {string.Join(" | ", log)}");
+            }
         string mods = Ports.ModsDir(port);
         var s = new OnlineSettings { Host = false, Address = "26.1.2.3", JoinPort = 27351, Character = "0x6B13B6B43F959856", ViceMenu = false };
         Directory.CreateDirectory(mods);

@@ -1,7 +1,7 @@
 // Spawning objects, vehicles and peds (docs/SPAWNING.md). GTA VI creates entities through async natives that return a
 // task. Each call needs the token that the *calling* script program uses for the game's own create task type,
 // and the task must be held strongly until it finishes, or the script runtime reclaims it.
-// Addresses are for build 1.0.2.1 only.
+// The engine's pin / unpin helpers are found by pattern (patterns.cpp); without them spawning is off.
 #define VICEHOOK_BUILDING
 #include <windows.h>
 #include <intrin.h>
@@ -13,8 +13,6 @@
 
 namespace {
 
-constexpr uint32_t kBuild = 1794606036;
-constexpr size_t kPinRva = 0x381A110, kUnpinRva = 0x205D410;  // strong handle helpers: (holder, object) / (holder)
 // Task types, as the record hash at +0x10 (the same in every program; the token differs per program).
 constexpr uint64_t kObjectTask = 0x5A67CA801EB43EC7ull, kVehicleTask = 0xB160382E3F59FF92ull,
                    kPedTask = 0x50C400F33D4A0D55ull, kGiveTask = 0x8DD851918FCDCCA4ull;
@@ -132,9 +130,10 @@ uint32_t tokenFor(uint64_t typeHash) {
     return 0;
 }
 
-DWORD engineCall(size_t rva, void* a, void* b) {
+// Calls the strong-handle helper P (pin: holder, object; unpin: holder). Only after ready() found both.
+DWORD engineCall(EnginePattern p, void* a, void* b) {
     __try {
-        reinterpret_cast<void (*)(void*, void*)>(gameBase() + rva)(a, b);
+        reinterpret_cast<void (*)(void*, void*)>(pattern(p).at)(a, b);
         return 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return GetExceptionCode();
@@ -164,7 +163,7 @@ uint64_t resolveStrong(uint32_t handle) {
 BOOL finish(uint64_t task, Entity* out, const char* what) {
     if (out) *out = Entity{};
     uint64_t holder[4] = {};
-    if (!readable(task, 0x40) || engineCall(kPinRva, holder, reinterpret_cast<void*>(task)) ||
+    if (!readable(task, 0x40) || engineCall(P_PIN, holder, reinterpret_cast<void*>(task)) ||
         !static_cast<uint32_t>(holder[0])) {
         vhLog("%s: the create native gave no task it could hold", what);
         return FALSE;
@@ -173,7 +172,7 @@ BOOL finish(uint64_t task, Entity* out, const char* what) {
     for (int frame = 0; frame < kMaxFrames; frame++) {
         uint64_t at = resolveStrong(static_cast<uint32_t>(holder[0]));
         if (at && rd(at, q, sizeof(q)) && ((q[2] >> 16) & 0xFF) == 5) {
-            engineCall(kUnpinRva, holder, nullptr);  // released only once done: an early release corrupted the heap
+            engineCall(P_UNPIN, holder, nullptr);  // released only once done: an early release corrupted the heap
             if (q[4]) {
                 vhLog("%s: the game refused it (error object at +0x20)", what);
                 return FALSE;
@@ -191,11 +190,9 @@ BOOL finish(uint64_t task, Entity* out, const char* what) {
 }
 
 bool ready(const char* what) {
-    if (getGameVersion() != kBuild) {
-        vhLog("%s: spawning only knows build 1.0.2.1", what);
-        return false;
-    }
-    return true;
+    std::string off = patternNeed({P_PIN, P_UNPIN});
+    if (!off.empty()) vhLog("%s: spawning is %s", what, off.c_str());
+    return off.empty();
 }
 
 }  // namespace

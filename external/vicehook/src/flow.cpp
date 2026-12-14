@@ -36,12 +36,11 @@
 
 namespace {
 
-constexpr uint32_t kBuild = 1794606036;
 constexpr uint32_t kLib = 0x08D17348;                     // shared runtime program (file 973ba46b8bfc304b)
 constexpr uint32_t kRunnerType = 15749, kStateType = 19552, kProviderType = 14843;  // its type indexes
 constexpr uint32_t kPostNodeEvent = 0x6E49F6;             // runner method PostNodeEvent(NodeEvent), code offset
-constexpr size_t kScriptCall = 0x3DE1F10;                 // (thread, &{u32 offset, u64 program}, argc, args, ret, retc)
-constexpr size_t kOldSpace = 0xABCE1E8, kYoungSpace = 0xABCE178;  // GC heaps: pointers to 16 MB / 2 MB spaces
+// The engine's script_call, the VM's newobj helper and the GC heap globals (pointers to the 16 MB old / 2 MB young
+// spaces) are found by pattern (patterns.cpp): flow is off without them.
 constexpr uint64_t kYoungSize = 0x200000;                 // the VM's newobj helper takes [young, young+0x1FFFFF] as young
 constexpr uint64_t kHeaderMask = 0x00FFFFFFFFFFFFFFull;   // object header: type record, high byte = GC bits
 // Type record (0x88 bytes, re-vm/NOTES.md): +0x10 identity hash, +0x1C index in its program, +0x34 generic
@@ -69,7 +68,6 @@ constexpr uint32_t kCollections = 0xB6CB0CEB, kSetType = 8699;
 constexpr uint64_t kSetTypeHash = 0xCA428A12394DDACCull;  // T8699's identity hash in its program file
 constexpr uint32_t kComparer = 0x3426C;                   // f_3426c: a new EqualityComparer<int>, argc 0
 constexpr uint32_t kSetAdd = 0x1EFC10;                    // T8699.v13 Add(set, int) -> bool
-constexpr size_t kNewObj = 0x7CD470;                      // void(uint64_t* out, record), VM case 151 calls it
 // The VM heap is the game TLS block +0x1470 (newobj's allocator reads it so at 0x5369279); its +0x3978 counts the
 // collections (incremented before every one, 0x3E1B20D / 0x3E1B347, the only way into the young collection).
 constexpr uint32_t kTlsHeap = 0x1470, kHeapCollections = 0x3978;
@@ -233,11 +231,10 @@ struct Flow {
 // chunks), at most 1 GB in all.
 template <typename F>
 void scanHeaps(F&& fn) {
-    uint64_t base = reinterpret_cast<uint64_t>(gameBase());
     static std::vector<uint64_t> buf;
     uint64_t budget = 1ull << 30;
-    for (size_t g : {kOldSpace, kYoungSpace}) {
-        uint64_t p = q64(base + g);
+    for (EnginePattern g : {P_OLD_SPACE, P_YOUNG_SPACE}) {
+        uint64_t p = q64(reinterpret_cast<uint64_t>(pattern(g).at));  // 0 when not found: the space is skipped
         MEMORY_BASIC_INFORMATION mi;
         if (!p || !VirtualQuery(reinterpret_cast<void*>(p), &mi, sizeof(mi))) continue;
         void* alloc = mi.AllocationBase;
@@ -257,7 +254,9 @@ void scanHeaps(F&& fn) {
 // Scans the heaps for an object of the runner type whose state and provider check out.
 Flow findFlow() {
     Flow f;
-    if (getGameVersion() != kBuild) return f.why = "flow only knows build 1.0.2.1", f;
+    if (!storyLayoutKnown()) return f.why = "flow does not know this game build's programs", f;  // their layout
+    if (std::string off = patternNeed({P_SCRIPT_CALL, P_OLD_SPACE, P_YOUNG_SPACE}); !off.empty())
+        return f.why = "flow is " + off, f;
     f.thread = scriptThread(&f.tls);
     if (!f.thread) return f.why = "no script thread here", f;
     f.prog = libProgram(f.thread, false);
@@ -329,7 +328,7 @@ DWORD scriptCall(uint64_t thread, FnRef* fn, uint32_t argc, const uint64_t* args
         was = *state;
         saved = true;
         *state = 1;
-        reinterpret_cast<ScriptCallFn>(gameBase() + kScriptCall)(reinterpret_cast<void*>(thread), fn, argc, args,
+        reinterpret_cast<ScriptCallFn>(pattern(P_SCRIPT_CALL).at)(reinterpret_cast<void*>(thread), fn, argc, args,
                                                                   ret ? ret : own, ret ? retc : 0);
         uint8_t done = *state;
         *state = was;
@@ -355,7 +354,7 @@ DWORD scriptCall(uint64_t thread, FnRef* fn, uint32_t argc, const uint64_t* args
 uint64_t newObj(uint64_t rec) {
     uint64_t out = 0;
     __try {
-        reinterpret_cast<NewObjFn>(gameBase() + kNewObj)(&out, rec);
+        reinterpret_cast<NewObjFn>(pattern(P_NEWOBJ).at)(&out, rec);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_vmSuspect = true;
         vhLog("flow: newobj faulted 0x%08X: the script thread is suspect, every later flow call is refused",
@@ -478,6 +477,7 @@ void startJump(const Flow& f, uint64_t ctl, const std::vector<uint64_t>& ids, ui
         out.push_back({s, ok});
         vhLog("flow jump: %s", s.c_str());
     };
+    if (std::string off = patternNeed({P_NEWOBJ}); !off.empty()) return say("jump is " + off, false);
     // The set's program, as 08d17348 imports it; the thread's root program must import the same one.
     uint64_t coll = importOf(f.prog, kCollections), rec = typeRecord(coll, kSetType);
     if (!coll || importOf(q64(f.thread + 0x20), kCollections) != coll || q64(rec + kRecHash) != kSetTypeHash)
@@ -520,7 +520,7 @@ void startJump(const Flow& f, uint64_t ctl, const std::vector<uint64_t>& ids, ui
     const uint64_t gc0 = q64(collections);
     const std::string gcRan = "a garbage collection ran while the set was built (the comparer or set may have moved)";
     if (typeOf(cmp).empty()) return fail("the comparer " + hex(cmp) + " has no valid type");
-    uint64_t cmpHeader = q64(cmp) & kHeaderMask, young = q64(reinterpret_cast<uint64_t>(gameBase()) + kYoungSpace);
+    uint64_t cmpHeader = q64(cmp) & kHeaderMask, young = q64(reinterpret_cast<uint64_t>(pattern(P_YOUNG_SPACE).at));
     vhLog("flow jump: comparer %s %s, allocating the set", hex(cmp).c_str(), typeOf(cmp).c_str());
     uint64_t set = newObj(rec);
     // A fresh object is young; an old one would need the card mark the VM's own reference stores make.
@@ -790,7 +790,9 @@ void flowTick() {
 std::string storyCash() {
     constexpr uint32_t kCheatProgram = 0xC3607FD5, kCheatType = 829, kCashBody = 0x40FF1;
     constexpr uint32_t kCheatCtx = 8 + 576, kCtxTypes[] = {422, 14017};
-    if (getGameVersion() != kBuild) return "cash only knows build 1.0.2.1";
+    if (!storyLayoutKnown()) return "cash does not know this game build's programs";
+    if (std::string off = patternNeed({P_SCRIPT_CALL, P_OLD_SPACE, P_YOUNG_SPACE}); !off.empty())
+        return "cash is " + off;
     uint64_t thread = scriptThread();
     if (!thread) return "no script thread here";
     uint64_t cheat = importOf(q64(thread + 0x20), kCheatProgram), lib = libProgram(thread, true);

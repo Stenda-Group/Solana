@@ -17,6 +17,9 @@ constexpr uint8_t PACKET_PUNCH = 9;    // from a host to who asked to join: open
 constexpr uint8_t PACKET_HIT = 10;     // health lost to a hit on a copy in the sender's game: the receiver's character, or one of its people
 constexpr uint8_t PACKET_PING = 12;    // once a second both ways: round trip, the two clocks, the game's id for the session logs
 constexpr uint8_t PACKET_WORLD = 11;   // host to guest: the people and vehicles around the guest, 10 times a second
+constexpr uint8_t PACKET_DUEL = 13;    // a duel step (DUEL_*), sent again until acknowledged
+constexpr uint8_t PACKET_ACK = 14;     // "got it": the id of a chat line, a duel or a heist step
+constexpr uint8_t PACKET_HEIST = 15;   // a heist step (HEIST_*), sent again until acknowledged
 constexpr uint8_t POSE_IN_VEHICLE = 1;
 constexpr uint8_t POSE_DEAD = 2;       // the player is dead or dying
 constexpr uint8_t POSE_IN_YOUR_CAR = 4; // sitting in the receiver's own vehicle (x..z: where); the seat in POSE_SEAT bits
@@ -48,6 +51,34 @@ struct PosePacket {
 struct ChatPacket {
     char text[CHAT_MAX];  // UTF-8, zero-terminated
 };
+// PACKET_CHAT since 0.5.0: the id asks for an ACK, and the line is sent again until it comes (an older plugin
+// reads the text alone and answers nothing).
+struct SayPacket {
+    ChatPacket chat;
+    uint16_t id;
+    uint16_t reserved;
+};
+struct DuelPacket {
+    uint16_t id;
+    uint8_t op;           // DUEL_*
+    uint8_t a, b;         // INVITE: -; ANSWER: a yes; START: a first to, b arena radius / 2; SCORE: a host, b guest;
+    uint8_t reserved;     // END: a winner (0 host, 1 guest, 2 draw), b why; FORFEIT: b why
+    uint16_t reserved2;
+    float x, y, z;        // START: the arena's centre
+};
+constexpr uint8_t DUEL_INVITE = 1, DUEL_ANSWER = 2, DUEL_START = 3, DUEL_DOWN = 4, DUEL_SCORE = 5, DUEL_END = 6, DUEL_FORFEIT = 7;
+struct HeistPacket {
+    uint16_t id;
+    uint8_t op;           // HEIST_*
+    uint8_t ok;           // END: 1 got away with the take
+    int32_t amount;       // LOOT: cash taken; END: the heist's take, both players
+    float x, y, z;        // START: the store
+};
+constexpr uint8_t HEIST_START = 1, HEIST_LOOT = 2, HEIST_END = 3;
+struct AckPacket {
+    uint16_t id;
+    uint16_t reserved;
+};
 struct StatePacket {
     uint32_t weapon;      // WEAPONSPEC_* key of the weapon in hand, 0 for bare hands
     uint8_t wanted;       // GET_PLAYER_WANTED_LEVEL, 0 to 5
@@ -55,6 +86,11 @@ struct StatePacket {
     uint8_t hour, minute; // the sender's game clock: the guest takes the host's
 };
 constexpr uint8_t STATE_CHEATS = 1;  // from the host: the partner may open ViceMenu (F4)
+// Since 0.5.0 the host's weather follows a StatePacket (an older plugin reads the first 8 bytes only).
+struct WeatherState {
+    uint32_t from, to;    // the two weather types (hashes) and the blend between them, 0 to 1
+    float blend;
+};
 struct ShotPacket {
     uint32_t weapon;
     float x, y, z;        // where the shot went (80 m along the camera when nothing is aimed at)
@@ -66,7 +102,7 @@ struct HitPacket {
     uint16_t reserved;
 };
 constexpr uint16_t HIT_YOUR_CAR = 0xFFFF;
-constexpr int WORLD_PER_PACKET = 30;
+constexpr int WORLD_PER_PACKET = 25;  // 8 + 8 + 25 x 44 = 1116 bytes: under the 1200 a VPN tunnel carries whole
 struct WorldHeader {
     uint32_t timeMs;      // host's clock
     uint8_t count;        // WorldEntity records that follow
@@ -107,4 +143,5 @@ struct InfoPacket {
 #pragma pack(pop)
 static_assert(sizeof(PacketHeader) == 8 && sizeof(HelloPacket) == 44 && sizeof(PosePacket) == 37 && sizeof(InfoPacket) == 35 && sizeof(ChatPacket) == 96 &&
               sizeof(StatePacket) == 8 && sizeof(ShotPacket) == 16 && sizeof(HitPacket) == 12 &&
-              sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 44 && sizeof(PingPacket) == 24, "protocol layout");
+              sizeof(WorldHeader) == 8 && sizeof(WorldEntity) == 44 && sizeof(PingPacket) == 24 && sizeof(SayPacket) == 100 &&
+              sizeof(DuelPacket) == 20 && sizeof(HeistPacket) == 20 && sizeof(AckPacket) == 4 && sizeof(WeatherState) == 12, "protocol layout");

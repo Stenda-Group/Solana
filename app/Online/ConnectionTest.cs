@@ -10,7 +10,7 @@ namespace Solana;
 // A host on the local network or on a game VPN answers the QUERY straight away.
 static class ConnectionTest
 {
-    public record Result(bool Ok, string Why, int Ping, string Name);  // Why: ok, address, not_found, no_answer
+    public record Result(bool Ok, string Why, int Ping, string Name, string Tunnel = "");  // Why: ok, address, not_found, no_answer; Tunnel: the host's relay
 
     static readonly (string host, int port)[] Stun = { ("stun.l.google.com", 19302), ("stun.cloudflare.com", 3478) };
 
@@ -27,11 +27,14 @@ static class ConnectionTest
         using var udp = new UdpClient(new IPEndPoint(IPAddress.Any, 0));
         udp.Client.ReceiveTimeout = 100;
         bool found = false, knocked = false;
+        string tunnel = "";
         if (token.Length > 0 && !IsLocal(ip) && PublicEndpoint(udp) is { } mine)
         {
             try
             {
-                found = Api.Call("serverKnock", new System.Text.Json.Nodes.JsonObject { ["address"] = $"{address}:{port}", ["endpoint"] = mine }, token)["found"]?.GetValue<bool>() == true;
+                var knock = Api.Call("serverKnock", new System.Text.Json.Nodes.JsonObject { ["address"] = $"{address}:{port}", ["endpoint"] = mine }, token);
+                found = knock["found"]?.GetValue<bool>() == true;
+                tunnel = knock["tunnel"]?.GetValue<string>() ?? "";
                 knocked = true;
             }
             catch (AppError e) { log("connection test: knock refused: " + e.Code); }
@@ -69,7 +72,7 @@ static class ConnectionTest
             catch (SocketException) { }  // nothing yet, or "unreachable" from a closed port
         }
         log($"connection test: {address}:{port} did not answer (known to the server: {(knocked ? found ? "yes" : "no" : "not asked")}, router opened: {punched})");
-        return new(false, knocked && !found ? "not_found" : "no_answer", 0, "");
+        return new(false, knocked && !found ? "not_found" : "no_answer", 0, "", tunnel);
     }
 
     // A local network, a game VPN (100.64/10) or this PC: no router between the two games.

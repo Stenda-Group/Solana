@@ -356,6 +356,7 @@ const T = {
   "on.mapped": ["port ouvert sur la box", "port opened on the router", "puerto abierto en el router", "porta aperta sul router", "порт открыт на роутере"],
   "on.notMapped": ["port à ouvrir à la main sur la box", "port to open by hand on the router", "puerto a abrir a mano en el router", "porta da aprire a mano sul router", "порт нужно открыть вручную"],
   "on.options": ["Options", "Options", "Opciones", "Opzioni", "Настройки"],
+  "on.testRelay": ["Connexion directe impossible : la partie passe par le relais ({0} ms).", "No direct connection: the game goes through the relay ({0} ms).", "Sin conexión directa: la partida pasa por el relé ({0} ms).", "Nessuna connessione diretta: la partita passa dal relay ({0} ms).", "Прямое соединение невозможно: игра идёт через ретранслятор ({0} мс)."],
   "on.player": ["Mon joueur", "My player", "Mi jugador", "Il mio giocatore", "Мой игрок"],
   "on.name": ["Nom", "Name", "Nombre", "Nome", "Имя"],
   "on.look": ["Personnage", "Character", "Personaje", "Personaggio", "Персонаж"],

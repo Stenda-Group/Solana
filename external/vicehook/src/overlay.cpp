@@ -8,8 +8,6 @@
 // full screen), so the window shows above the game. It is hidden whenever the
 // draw list is empty, so it costs nothing while no menu is open.
 //
-// LeonidaOnline patch: Direct2D, too, paints only the box around what is drawn (see overlayThread).
-//
 // Where Direct2D has no DC render target (Wine, whose d2d1 needs a Direct3D 10
 // device the prefix may not give it), the same list is painted in software:
 // rectangles and images straight into the DIB, text with GDI. Only the box around
@@ -68,11 +66,13 @@ std::vector<Texture> g_textures;
 
 struct Toast {
     std::wstring text;
-    ULONGLONG until;
+    ULONGLONG until;  // 0 until it can first be seen: plugins load, and may toast, about 45 s before the game's first
+                      // frame, and the player may be in another window
 };
 std::mutex g_toastLock;
 std::vector<Toast> g_toasts;
 constexpr ULONGLONG kToastMs = 4500, kFadeMs = 400;
+constexpr size_t kToastsShown = 5, kToastsQueued = 16;
 
 // The user's locale for DirectWrite, so text in another script (ViceMenu's zh-CN) takes the user's glyph forms.
 const wchar_t* userLocale() {
@@ -409,6 +409,13 @@ bool dxgiCanMakeD3D10Device() {
 }
 
 std::atomic<bool> g_snapAsked;
+std::atomic<HWND> g_owner;  // the game window the overlay covers (overlay thread)
+
+// The overlay shows only while the game window is in front: the overlay thread hides it otherwise.
+bool inViewOf(HWND owner) { return owner && !IsIconic(owner) && GetForegroundWindow() == owner; }
+// Whether a toast drawn now can be seen; its time starts only then. overlaytest, with no game window, sets its own.
+bool toastsSeen() { return inViewOf(g_owner.load()); }
+bool (*g_toastsSeen)() = toastsSeen;
 
 // The overlay's own picture, as it goes to the window: ViceOverlay.png beside ViceHook.dll (premultiplied BGRA, the
 // part with something drawn on it, at its place in the game window logged). For pictures of the menu: a capture of
@@ -490,6 +497,7 @@ DWORD WINAPI overlayThread(void*) {
         }
         if (!owner || !IsWindow(owner)) {
             owner = findGameWindow();
+            g_owner = owner;
             if (overlay) DestroyWindow(overlay);
             overlay = nullptr;
             if (!owner) continue;
@@ -501,7 +509,7 @@ DWORD WINAPI overlayThread(void*) {
             vhLog("overlay: on window %p", owner);
         }
         const bool snap = g_snapAsked.load();  // a snapshot is painted even while the game is not in front (not shown)
-        const bool inView = !IsIconic(owner) && GetForegroundWindow() == owner;
+        const bool inView = inViewOf(owner);
         if (items.empty() || (!inView && !snap)) {
             if (shown) ShowWindow(overlay, SW_HIDE);
             shown = false;
@@ -522,7 +530,7 @@ DWORD WINAPI overlayThread(void*) {
         lastH = h;
         if (!dirty && shown && !moved && !again && !snap) continue;
         again = false;
-        // Only the box around what is drawn is painted and shown, Direct2D too (LeonidaOnline patch): a whole-window
+        // Only the box around what is drawn is painted and shown, Direct2D too (Solana patch): a whole-window
         // layered window repainted up to 30 times a second cost the game frames, and frame generation its smoothness.
         RECT box{0, 0, w, h};
         sw.fw = w;
@@ -601,14 +609,20 @@ void overlayStart() {
 
 void overlayBeginFrame() { g_building.clear(); }
 
-// Bottom left, newest at the bottom; each fades out at the end.
+// Bottom left, newest at the bottom; each fades out at the end. The 5 oldest are drawn, and the rest wait their turn.
+// A toast's time starts when it can first be seen: not while the player is in another window, where the overlay hides.
 void overlayToasts() {
+    const bool seen = g_toastsSeen();
     std::lock_guard<std::mutex> lock(g_toastLock);
     ULONGLONG now = GetTickCount64();
-    g_toasts.erase(std::remove_if(g_toasts.begin(), g_toasts.end(), [&](const Toast& t) { return now >= t.until; }),
+    g_toasts.erase(std::remove_if(g_toasts.begin(), g_toasts.end(),
+                                  [&](const Toast& t) { return t.until && now >= t.until; }),
                    g_toasts.end());
+    const size_t shown = std::min(g_toasts.size(), kToastsShown);
+    for (size_t i = 0; seen && i < shown; i++)
+        if (!g_toasts[i].until) g_toasts[i].until = now + kToastMs;
     float y = 0.86f;
-    for (auto it = g_toasts.rbegin(); it != g_toasts.rend(); ++it, y -= 0.046f) {
+    for (auto it = g_toasts.rend() - shown; it != g_toasts.rend(); ++it, y -= 0.046f) {
         ULONGLONG left = it->until - now;
         float fade = left < kFadeMs ? static_cast<float>(left) / kFadeMs : 1.f;
         auto alpha = [&](uint32_t rgba) { return (rgba & 0xFFFFFF00) | static_cast<uint32_t>((rgba & 0xFF) * fade); };
@@ -659,6 +673,10 @@ VH_API void drawImage(int texture, float x, float y, float w, float h, float opa
 VH_API void showNotification(const char* utf8) {
     if (!utf8 || !*utf8) return;
     std::lock_guard<std::mutex> lock(g_toastLock);
-    if (g_toasts.size() >= 5) g_toasts.erase(g_toasts.begin());
-    g_toasts.push_back({wide(utf8), GetTickCount64() + kToastMs});
+    // Once every toast has started, a new one pushes out the oldest. While some wait (sent before the game's first
+    // frame, while the player is in another window, or in a burst), it queues behind them, so none is dropped unseen
+    // (up to 16).
+    if (g_toasts.size() >= kToastsQueued || (g_toasts.size() >= kToastsShown && g_toasts.back().until))
+        g_toasts.erase(g_toasts.begin());
+    g_toasts.push_back({wide(utf8), 0});
 }

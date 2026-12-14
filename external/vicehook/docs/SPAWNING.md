@@ -5,6 +5,8 @@ Status (2026-12-01): objects, vehicles and peds spawn (ViceHook's `spawnObject`,
 the game does, what is known to work elsewhere, and the experiments that ViceHook's console and
 tracer make possible. Addresses are RVAs in the Xbox Series build 1.0.2.1 (`game_scarlett_master.exe`,
 PE timestamp `1794606036`); add them to the game image base (`getGameBase()`, or `info` in the console).
+Since 0.7.0 ViceHook itself finds the pin and unpin helpers below by byte pattern (`src/patterns.cpp`), not at these
+addresses.
 
 Much of this builds on the published notes of ScriptHook VI
 ([modpapi/scripthook-vi](https://github.com/modpapi/scripthook-vi): `docs/NATIVEDB.md` §7,

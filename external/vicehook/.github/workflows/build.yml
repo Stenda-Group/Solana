@@ -22,5 +22,26 @@ jobs:
         run: build\Release\overlaytest.exe assets\social-preview.png overlay.png
       - name: settingstest
         run: build\Release\settingstest.exe
+      # The installer as install.bat runs it (Windows PowerShell 5.1), on made-up mods folders with stand-in DLLs.
+      - name: installtest
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests\installtest.ps1 build\Release
+      # Lua mods: the plugin (load, reload, a failing mod, the sandbox), then the template's and Garage's own tests.
+      - name: luatest
+        run: build\Release\luatest.exe
+      - name: template-lua tests
+        working-directory: template-lua
+        run: ..\build\Release\lua.exe tools/test.lua
+      - name: Garage tests
+        working-directory: examples/garage
+        run: ..\..\build\Release\lua.exe tools/test.lua
+      # ViceMenu under an older ViceHook.dll or another project's build: it loads, and says what that DLL lacks.
+      - name: oldhost
+        run: build\Release\oldhost.exe
+      # The C++ plugin template builds on its own, against its own copy of the SDK.
+      - name: template builds
+        working-directory: template
+        run: |
+          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          cmake --build build --config Release
       - name: zh-CN table covers every menu text
         run: python tools/langcheck.py

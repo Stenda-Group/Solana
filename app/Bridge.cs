@@ -115,6 +115,8 @@ sealed partial class Bridge
                     if (Selected() is { } solo && OnlineMod.Installed(solo) && !Running()) OnlineMod.Rest(solo);
                     _hosting = false;
                     _session = false;
+                    _hostRelay?.Dispose();
+                    _hostRelay = null;
                     Play();
                     return State();
                 case "config":

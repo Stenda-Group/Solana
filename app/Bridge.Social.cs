@@ -116,6 +116,12 @@ sealed partial class Bridge
                 {
                     var (testAddress, testPort) = ParseAddress(Text("address"), m["port"]?.GetValue<int>() ?? 27350);
                     var r = ConnectionTest.Run(testAddress, testPort, Token, Log);
+                    lock (_lock) { _guestRelay?.Dispose(); _guestRelay = null; }
+                    if (!r.Ok && r.Tunnel.Length > 0 && TryRelay(r.Tunnel) is { } relayed)
+                    {
+                        result = new { ok = relayed.Ok, why = relayed.Ok ? "relay" : relayed.Why, ping = relayed.Ping, name = relayed.Name, relay = relayed.Ok ? $"127.0.0.1:{_guestRelay?.Port}" : null };
+                        return true;
+                    }
                     result = new { ok = r.Ok, why = r.Why, ping = r.Ping, name = r.Name };
                     return true;
                 }
@@ -238,6 +244,26 @@ sealed partial class Bridge
         catch (AppError) { }
     }
 
+    // The straight way does not answer: through the host's tunnel (Relay.cs). Kept until the next join or the app's end.
+    ConnectionTest.Result? TryRelay(string tunnel)
+    {
+        try
+        {
+            var relay = new GuestRelay(tunnel, Log);
+            var r = ConnectionTest.Run("127.0.0.1", relay.Port, "", Log);
+            if (!r.Ok) { relay.Dispose(); return r; }
+            lock (_lock) _guestRelay = relay;
+            return r;
+        }
+        catch (Exception e) when (e is System.Net.WebSockets.WebSocketException or HttpRequestException or OperationCanceledException or UriFormatException)
+        {
+            Log("relay: the host's tunnel does not answer: " + e.Message);
+            return null;
+        }
+    }
+    GuestRelay? _guestRelay;
+    HostRelay? _hostRelay;
+
     // A hosted game is told to the server with the address others reach it at: the one its own game was seen at
     // from the internet (the plugin asks a STUN server), else this PC's public address, else a game VPN's. A private
     // game is told too, and listed to nobody: who was given the address can then knock (Meet). Returns the knocks.
@@ -251,6 +277,7 @@ sealed partial class Bridge
         {
             ["name"] = (_me?["name"]?.GetValue<string>() ?? online.Name), ["address"] = address, ["port_kind"] = port.Kind,
             ["players"] = 1, ["max_players"] = 2, ["visibility"] = online.Visibility, ["build"] = "1.0.2.1", ["mod_version"] = Version,
+            ["tunnel"] = _hostRelay?.Url ?? "",
         }, token)["knocks"];
     }
 
@@ -335,6 +362,13 @@ sealed partial class Bridge
         _session = true;
         _hosting = _s.Online.Host;
         _sessionPort = port;
+        // The host's tunnel, ready for a guest whose router will not let the games talk straight (Relay.cs).
+        if (_hosting && Environment.GetEnvironmentVariable("SOLANA_TEST_NO_RELAY") != "1")
+        {
+            try { _hostRelay ??= new HostRelay(_s.Online.Port, Log); }
+            catch (System.Net.HttpListenerException e) { Log("relay: not started: " + e.Message); }  // the game is hosted all the same
+        }
+        else { _hostRelay?.Dispose(); _hostRelay = null; }
         // The plugin speaks the language of the app: the system's when none was chosen.
         string language = _s.Language.Length > 0 ? _s.Language : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
         if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, language); return; }
@@ -477,6 +511,8 @@ sealed partial class Bridge
     {
         _beat?.Dispose();
         _meeting?.Dispose();
+        _hostRelay?.Dispose();
+        _guestRelay?.Dispose();
         _presenceTimer?.Dispose();
         lock (_presenceLock) _presence.Close();
         _fake?.Dispose();

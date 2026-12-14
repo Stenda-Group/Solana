@@ -13,11 +13,13 @@
 #include <atomic>
 #include <cmath>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "natives.h"
@@ -187,14 +189,14 @@ const char* const TEXTS[][T_COUNT] = {
     // en
     {"hosting on port %d - waiting for your partner", "calling %s:%d", "connected", "Partner",
      "Enter: message your partner · /help · Esc: close",
-     "/tp go to your partner · /status · /tag name above the head · /clear · /wanted 0-5",
+     "/tp go to your partner · /status · /tag name above the head · /clear · /wanted 0-5 · /duel · /no · F3 duel",
      "unknown command: %s", "no partner connected", "name above the head: shown", "name above the head: hidden",
      "F6: console", "the host lets you use the F4 menu", "F4 menu: the host has not allowed it",
      "shared world: you see the host's people and traffic", "too far from the host: your own town", "accomplice: the police are after you too"},
     // fr
     {"h\xC3\xB4te sur le port %d - en attente de ton partenaire", "appel de %s:%d", "connect\xC3\xA9", "Partenaire",
      "Entrée : message au partenaire · /help · Échap : fermer",
-     "/tp rejoindre le partenaire · /status état · /tag nom au-dessus de la tête · /clear effacer · /wanted 0-5",
+     "/tp rejoindre le partenaire · /status état · /tag nom au-dessus de la tête · /clear effacer · /wanted 0-5 · /duel · /no · F3 duel",
      "commande inconnue : %s", "aucun partenaire connecté", "nom au-dessus de la tête : affiché",
      "nom au-dessus de la tête : masqué", "F6 : console",
      "l’hôte t’autorise le menu F4", "menu F4 : l’hôte ne te l’a pas autorisé",
@@ -202,7 +204,7 @@ const char* const TEXTS[][T_COUNT] = {
     // es
     {"anfitri\xC3\xB3n en el puerto %d - esperando a tu compa\xC3\xB1" "ero", "llamando a %s:%d", "conectado", "Compa\xC3\xB1" "ero",
      "Intro: mensaje a tu compañero · /help · Esc: cerrar",
-     "/tp ir con tu compañero · /status estado · /tag nombre sobre la cabeza · /clear borrar · /wanted 0-5",
+     "/tp ir con tu compañero · /status estado · /tag nombre sobre la cabeza · /clear borrar · /wanted 0-5 · /duel · /no · F3 duel",
      "comando desconocido: %s", "ningún compañero conectado", "nombre sobre la cabeza: visible",
      "nombre sobre la cabeza: oculto", "F6: consola",
      "el anfitrión te permite el menú F4", "menú F4: el anfitrión no lo ha permitido",
@@ -210,7 +212,7 @@ const char* const TEXTS[][T_COUNT] = {
     // it
     {"host sulla porta %d - in attesa del tuo compagno", "chiamata a %s:%d", "connesso", "Compagno",
      "Invio: messaggio al compagno · /help · Esc: chiudi",
-     "/tp raggiungi il compagno · /status stato · /tag nome sopra la testa · /clear cancella · /wanted 0-5",
+     "/tp raggiungi il compagno · /status stato · /tag nome sopra la testa · /clear cancella · /wanted 0-5 · /duel · /no · F3 duel",
      "comando sconosciuto: %s", "nessun compagno connesso", "nome sopra la testa: visibile",
      "nome sopra la testa: nascosto", "F6: console",
      "l’host ti consente il menu F4", "menu F4: l’host non lo ha consentito",
@@ -221,7 +223,7 @@ const char* const TEXTS[][T_COUNT] = {
      "\xD0\xB2\xD1\x8B\xD0\xB7\xD0\xBE\xD0\xB2 %s:%d", "\xD0\xBF\xD0\xBE\xD0\xB4\xD0\xBA\xD0\xBB\xD1\x8E\xD1\x87\xD0\xB5\xD0\xBD\xD0\xBE",
      "\xD0\x9F\xD0\xB0\xD1\x80\xD1\x82\xD0\xBD\xD1\x91\xD1\x80",
      "Enter: сообщение партнёру · /help · Esc: закрыть",
-     "/tp к партнёру · /status состояние · /tag имя над головой · /clear очистить · /wanted 0-5",
+     "/tp к партнёру · /status состояние · /tag имя над головой · /clear очистить · /wanted 0-5 · /duel · /no · F3 duel",
      "неизвестная команда: %s", "партнёр не подключён", "имя над головой: показано", "имя над головой: скрыто",
      "F6: консоль", "хост разрешил тебе меню F4", "меню F4: хост не разрешил",
      "общий мир: ты видишь прохожих и транспорт хоста", "слишком далеко от хоста: твой собственный город", "сообщник: полиция ищет и тебя"},
@@ -275,7 +277,25 @@ struct Peer {
     uint32_t pingSent = 0;
     double pingAt = 0;
     int rtt = -1, clock = 0;                  // ms; clock: their wall clock minus ours
+    std::deque<uint16_t> acks, seen;          // reliable ids to acknowledge, and the last ones taken (once only)
+    std::deque<DuelPacket> duels;             // duel steps, for the fiber
+    std::deque<HeistPacket> heists;           // heist steps, for the fiber
+    WeatherState weather{};                   // the host's, for the guest
 } g_peer;
+
+// A reliable packet's id, the first time it comes (receive thread, g_peerLock held). Acknowledged every time.
+bool firstTime(uint16_t id) {
+    g_peer.acks.push_back(id);
+    for (uint16_t s : g_peer.seen)
+        if (s == id) return false;
+    g_peer.seen.push_back(id);
+    while (g_peer.seen.size() > 128) g_peer.seen.pop_front();
+    return true;
+}
+std::atomic<double> g_lastFrame{0};  // the script's last frame: in the pause menu it stops, the receive thread pings
+void feedPush(const std::string& text, uint32_t color);
+void acked(uint16_t id);
+void send(const void* payload, size_t size, uint8_t type);
 std::atomic<uint32_t> g_tx{0}, g_txBytes{0}, g_hitsOut{0};
 std::mutex g_peerLock;
 
@@ -422,6 +442,17 @@ DWORD WINAPI receiveThread(LPVOID) {
     char buf[1500];
     while (g_running) {
         rendezvousTick();
+        // In the pause menu the script stops, and so would our packets: the partner would think us gone after 5 s.
+        // A ping from here keeps the link (no native called on this thread). Our character simply stands still there.
+        static double nextPausePing = 0;
+        double tick = nowMs();
+        if (g_lastFrame > 0 && tick - g_lastFrame > 1500 && tick >= nextPausePing) {
+            nextPausePing = tick + 1000;
+            PingPacket pg{};
+            pg.sent = (uint32_t)wallMs();
+            pg.session = g_session;
+            send(&pg, sizeof(pg), PACKET_PING);
+        }
         sockaddr_in from{};
         int len = sizeof(from);
         int n = recvfrom(g_sock, buf, sizeof(buf), 0, (sockaddr*)&from, &len);
@@ -518,15 +549,39 @@ DWORD WINAPI receiveThread(LPVOID) {
             for (char* c = p.text; *c; ++c)
                 if ((unsigned char)*c < 0x20) *c = ' ';  // one line, whatever they sent
             if (!p.text[0]) continue;
+            if (n >= (int)(sizeof(PacketHeader) + sizeof(SayPacket))) {
+                uint16_t id;
+                memcpy(&id, buf + sizeof(PacketHeader) + offsetof(SayPacket, id), sizeof(id));
+                if (!firstTime(id)) continue;
+            }
             std::string said = (g_peer.name.empty() ? tr(T_PARTNER) : g_peer.name) + ": " + p.text;
             consolePrint(said, g_peer.color);
-            showNotification(said.c_str());  // seen with the console closed too
+            feedPush(said, g_peer.color);  // seen with the console closed too
+        } else if (h.type == PACKET_DUEL && n >= (int)(sizeof(PacketHeader) + sizeof(DuelPacket))) {
+            DuelPacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+            if (firstTime(p.id) && g_peer.duels.size() < 16) g_peer.duels.push_back(p);
+        } else if (h.type == PACKET_HEIST && n >= (int)(sizeof(PacketHeader) + sizeof(HeistPacket))) {
+            HeistPacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+            if (firstTime(p.id) && g_peer.heists.size() < 16) g_peer.heists.push_back(p);
+        } else if (h.type == PACKET_ACK && n >= (int)(sizeof(PacketHeader) + sizeof(AckPacket))) {
+            AckPacket p;
+            memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            acked(p.id);
         } else if (h.type == PACKET_STATE && n >= (int)(sizeof(PacketHeader) + sizeof(StatePacket))) {
             StatePacket p;
             memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
             g_peer.weapon = p.weapon;
             g_peer.wanted = p.wanted > 5 ? 5 : p.wanted;
             if (p.hour < 24 && p.minute < 60) g_peer.hour = p.hour, g_peer.minute = p.minute;
+            if (n >= (int)(sizeof(PacketHeader) + sizeof(StatePacket) + sizeof(WeatherState))) {
+                WeatherState w;
+                memcpy(&w, buf + sizeof(PacketHeader) + sizeof(StatePacket), sizeof(w));
+                if (std::isfinite(w.blend) && w.blend >= 0 && w.blend <= 1) g_peer.weather = w;
+            }
             bool allowed = (p.flags & STATE_CHEATS) != 0;
             if (!S.host && allowed != g_cheatsAllowed) {
                 g_cheatsAllowed = allowed;
@@ -579,10 +634,14 @@ void send(const void* payload, size_t size, uint8_t type) {
 // ---------------------------------------------------------------------------
 // The partner's pose at render time
 // ---------------------------------------------------------------------------
+// This build gives headings and rotations in radians (ViceHook's README, LuzLink's notes), maybe degrees elsewhere:
+// a value past 2π can only be degrees. shortcut: a heading under 6.3 degrees is taken for radians, a few frames off.
 float lerpAngle(float a, float b, float t) {
-    float d = std::fmod(b - a + 540.f, 360.f) - 180.f;
+    float turn = std::fabs(a) > 6.3f || std::fabs(b) > 6.3f ? 360.f : 6.2831853f;
+    float d = std::fmod(b - a + turn * 1.5f, turn) - turn / 2;
     return a + d * t;
 }
+float rad(float a) { return std::fabs(a) > 6.3f ? a * 3.14159265f / 180.f : a; }
 
 struct View {
     bool present = false;  // a partner who talks
@@ -713,7 +772,7 @@ void fireShots() {
     }
     if (!g_body.valid() || !g_bodyVisible) return;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
-    float h = ENTITY::GET_ENTITY_HEADING(g_body) * 3.14159265f / 180.f;
+    float h = rad(ENTITY::GET_ENTITY_HEADING(g_body));
     for (const ShotPacket& s : shots) {
         Vector3 from = at, to;
         from.x += -std::sin(h) * 0.6f; from.y += std::cos(h) * 0.6f; from.z += 0.45f;  // in front of the chest
@@ -751,7 +810,7 @@ void stepOutOf(Vehicle car) {
     Ped me = PLAYER::PLAYER_PED_ID();
     if (!PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) || PED::GET_VEHICLE_PED_IS_USING(me, FALSE) != car) return;
     Vector3 at = ENTITY::GET_ENTITY_COORDS(car, FALSE);
-    float h = ENTITY::GET_ENTITY_HEADING(car) * 3.14159265f / 180.f;
+    float h = rad(ENTITY::GET_ENTITY_HEADING(car));
     at.x += std::cos(h) * 2.2f; at.y += std::sin(h) * 2.2f;  // beside the car, on the right
     ENTITY::SET_ENTITY_COORDS(me, at, FALSE, FALSE, FALSE, FALSE, 0.0f);
     logf("the partner's car went: we stepped out of it");
@@ -1052,8 +1111,7 @@ bool tagVisible(const Vector3& head) {
 
 // A box with rounded corners, from rectangles only: three bands per corner arc, none overlapping (a see-through
 // colour would show the seams). r is a height; k turns heights into widths.
-void box(float x, float y, float w, float h, float r, uint32_t c, float k) {
-    const int steps = 3;
+void box(float x, float y, float w, float h, float r, uint32_t c, float k, int steps = 3) {
     drawRect(x, y + r, w, h - 2 * r, c);
     for (int j = 0; j < steps; ++j) {
         float band = r / steps, dy = r - (j + 0.5f) * band;
@@ -1114,88 +1172,777 @@ void drawConsole(float k) {
     drawText(clip(shown, 92).c_str(), x + 0.018f * k, iy + 0.0065f, 0.013f, fade(C_WHITE, in), 0);
 }
 
-// The card in the top left corner: who you play with, how far, and whether the link is up.
-void draw(const View& v, const Vector3& me) {
-    static double born = nowMs(), linkedAt = -1e9, cardUntil = born + 12000;
-    static bool wasPresent = false;
-    static std::string lastNews;
-    double t = nowMs();
-    if (v.present && !wasPresent) linkedAt = t;
-    wasPresent = v.present;
-    // The card shows for a few seconds when something changes (and while the console is open), never all the time:
-    // anything drawn keeps ViceHook's overlay window over the game and repainted, which costs frames.
-    std::string news = std::to_string(v.present) + v.name;
-    if (news != lastNews) cardUntil = std::max(cardUntil, t + 6000), lastNews = news;
+float dist2(const Vector3& a, float x, float y) { return (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y); }
+// ---------------------------------------------------------------------------
+// Reliable messages: chat lines and duel steps go again every 300 ms until the partner says it got them (ACK).
+// ---------------------------------------------------------------------------
+struct Outgoing {
+    uint8_t type;
+    uint16_t id;
+    std::vector<char> body;
+    double next;
+    int tries;
+};
+std::mutex g_outLock;
+std::deque<Outgoing> g_outbox;
+uint16_t g_nextId = (uint16_t)GetTickCount();
 
-    char status[160];
-    const char* title = status;
-    const char* detail = "";
-    char metres[24] = "";
-    if (!v.present) {
-        if (S.host) snprintf(status, sizeof(status), tr(T_WAITING), S.port);
-        else snprintf(status, sizeof(status), tr(T_CALLING), S.address.c_str(), S.port);
-        if (char* c = strstr(status, " - ")) { *c = 0; detail = c + 3; }  // "hosting on port N" / "waiting for…"
-    } else {
-        title = v.name.c_str();
-        detail = tr(T_CONNECTED);
-        if (v.posed) {
-            float dx = v.x - me.x, dy = v.y - me.y, dz = v.z - me.z;
-            snprintf(metres, sizeof(metres), "%.0f m", std::sqrt(dx * dx + dy * dy + dz * dz));
+// The body holds its own id at idAt, written here.
+void sendReliable(const void* body, size_t size, uint8_t type, size_t idAt) {
+    Outgoing o{type, g_nextId++, std::vector<char>((const char*)body, (const char*)body + size), 0, 0};
+    memcpy(o.body.data() + idAt, &o.id, sizeof(o.id));
+    std::lock_guard<std::mutex> l(g_outLock);
+    g_outbox.push_back(std::move(o));
+}
+
+void pumpOutbox(double t) {  // script thread
+    std::vector<Outgoing> due;
+    {
+        std::lock_guard<std::mutex> l(g_outLock);
+        for (auto it = g_outbox.begin(); it != g_outbox.end();) {
+            if (it->tries >= 25) { it = g_outbox.erase(it); continue; }  // 7.5 s: the partner is gone
+            if (t >= it->next) { it->next = t + 300; ++it->tries; due.push_back(*it); }
+            ++it;
         }
     }
+    for (const Outgoing& o : due) send(o.body.data(), o.body.size(), o.type);
+    std::deque<uint16_t> acks;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        acks.swap(g_peer.acks);
+    }
+    for (uint16_t id : acks) {
+        AckPacket a{id, 0};
+        send(&a, sizeof(a), PACKET_ACK);
+    }
+}
 
-    // Slides in and fades in, once, when the script starts.
-    float in = (float)((t - born) / 420.0);
+void acked(uint16_t id) {  // receive thread
+    std::lock_guard<std::mutex> l(g_outLock);
+    for (auto it = g_outbox.begin(); it != g_outbox.end(); ++it)
+        if (it->id == id) { g_outbox.erase(it); return; }
+}
+
+// ---------------------------------------------------------------------------
+// The chat on screen with the console closed: the last lines, a few seconds each, under the card.
+// ---------------------------------------------------------------------------
+struct FeedLine {
+    std::string text;
+    uint32_t color;
+    double at;
+};
+std::deque<FeedLine> g_feed;  // under g_consoleLock
+
+void feedPush(const std::string& text, uint32_t color) {
+    std::lock_guard<std::mutex> l(g_consoleLock);
+    g_feed.push_back({text, color, nowMs()});
+    while (g_feed.size() > 8) g_feed.pop_front();
+}
+
+void drawFeed(float k);
+// ---------------------------------------------------------------------------
+// Duels: one against one, first to N downs. The host keeps the score and the clock; each player tells of their
+// own downs. Jason and Lucia must never really die (the hospital ends the duel): a hit that would take them under
+// DOWN_AT counts a down instead, and they get up again at one of their own spots of the arena, away from the other.
+// Idea from Vice Link's duels; the code is Solana's own.
+// ---------------------------------------------------------------------------
+enum Text2 { D_SENT, D_ASKS, D_KEYS, D_REFUSED, D_EXPIRED, D_FIGHT, D_FIRST_TO, D_WIN, D_LOSE, D_DRAW, D_WHY_SCORE, D_WHY_FORFEIT,
+             D_WHY_ARENA, D_WHY_TIME, D_WHY_LEFT, D_BACK, D_BUSY, D_COUNT_ };
+const char* const TEXTS2[][D_COUNT_] = {
+    {"duel invitation sent to %s", "%s challenges you to a duel", "F3 accept · Ctrl+F3 refuse", "%s refused the duel",
+     "the duel invitation expired", "FIGHT", "first to %d", "VICTORY", "DEFEAT", "DRAW", "score reached", "forfeit",
+     "left the arena", "time is up", "partner left", "back to the arena: %d s", "a duel is already on"},
+    {"invitation au duel envoyée à %s", "%s te défie en duel", "F3 accepter · Ctrl+F3 refuser", "%s a refusé le duel",
+     "l’invitation au duel a expiré", "COMBAT", "premier à %d", "VICTOIRE", "DÉFAITE", "MATCH NUL", "score atteint", "abandon",
+     "sortie de l’arène", "temps écoulé", "partenaire parti", "reviens dans l’arène : %d s", "un duel est déjà en cours"},
+    {"invitación a duelo enviada a %s", "%s te reta a un duelo", "F3 aceptar · Ctrl+F3 rechazar", "%s rechazó el duelo",
+     "la invitación al duelo caducó", "¡A LUCHAR!", "el primero a %d", "VICTORIA", "DERROTA", "EMPATE", "marcador alcanzado",
+     "abandono", "salida de la arena", "tiempo agotado", "el compañero se fue", "vuelve a la arena: %d s", "ya hay un duelo en curso"},
+    {"invito al duello inviato a %s", "%s ti sfida a duello", "F3 accetta · Ctrl+F3 rifiuta", "%s ha rifiutato il duello",
+     "l’invito al duello è scaduto", "COMBATTI", "primo a %d", "VITTORIA", "SCONFITTA", "PAREGGIO", "punteggio raggiunto",
+     "abbandono", "uscita dall’arena", "tempo scaduto", "il compagno è uscito", "torna nell’arena: %d s", "un duello è già in corso"},
+    {"приглашение на дуэль отправлено: %s", "%s вызывает тебя на дуэль", "F3 принять · Ctrl+F3 отказаться",
+     "%s отказался от дуэли", "приглашение на дуэль истекло", "БОЙ", "до %d побед", "ПОБЕДА", "ПОРАЖЕНИЕ", "НИЧЬЯ",
+     "счёт достигнут", "сдача", "выход с арены", "время вышло", "партнёр ушёл", "вернись на арену: %d с", "дуэль уже идёт"},
+};
+const char* tr2(Text2 t) {
+    int i = S.language == "fr" ? 1 : S.language == "es" ? 2 : S.language == "it" ? 3 : S.language == "ru" ? 4 : 0;
+    return TEXTS2[i][t];
+}
+
+enum Phase { DUEL_OFF, DUEL_ASKING, DUEL_ASKED, DUEL_COUNT, DUEL_FIGHT };  // ordered: COUNT and FIGHT are "in a duel"
+enum Winner : uint8_t { WIN_HOST = 0, WIN_GUEST = 1, WIN_DRAW = 2 };
+enum Why : uint8_t { WHY_SCORE, WHY_FORFEIT, WHY_ARENA, WHY_TIME, WHY_LEFT };
+constexpr double DUEL_INVITE_MS = 20000, DUEL_COUNT_MS = 3000, DUEL_LIMIT_MS = 10 * 60000, DUEL_OUT_MS = 10000, DUEL_SHIELD_MS = 3000;
+constexpr float DUEL_RADIUS = 60.f;
+constexpr int DUEL_FIRST_TO = 5;
+
+struct Duel {
+    Phase phase = DUEL_OFF;
+    double since = 0;
+    float cx = 0, cy = 0, cz = 0, radius = DUEL_RADIUS;
+    int firstTo = DUEL_FIRST_TO, hostScore = 0, guestScore = 0;
+    double fightAt = 0, endAt = 0, outSince = 0, shield = 0, nextSpot = 0;
+    bool dead = false;
+    std::vector<Vector3> spots;          // where we stood on foot in the arena: where we get up again
+    std::string result, detail;
+    uint32_t resultColor = C_WHITE;
+    double resultUntil = 0;
+} g_duel;
+std::atomic<int> g_duelKey{0};  // from the key handler: 1 F3, 2 Ctrl+F3
+
+void setWanted(Ped me, int level);
+
+void duelSend(uint8_t op, uint8_t a = 0, uint8_t b = 0, float x = 0, float y = 0, float z = 0) {
+    DuelPacket p{};
+    p.op = op; p.a = a; p.b = b; p.x = x; p.y = y; p.z = z;
+    sendReliable(&p, sizeof(p), PACKET_DUEL, offsetof(DuelPacket, id));
+}
+
+void duelSay(const std::string& text, uint32_t color) {
+    consolePrint(text, color);
+    feedPush(text, color);
+}
+
+void duelBegin(Ped me, float x, float y, float z, int firstTo, float radius) {
+    Duel& d = g_duel;
+    d.phase = DUEL_COUNT;
+    d.since = nowMs();
+    d.cx = x; d.cy = y; d.cz = z;
+    d.firstTo = firstTo < 1 ? 1 : firstTo;
+    d.radius = radius < 20 ? 20 : radius;
+    d.hostScore = d.guestScore = 0;
+    d.fightAt = d.since + DUEL_COUNT_MS;
+    d.endAt = d.fightAt + DUEL_LIMIT_MS;
+    d.outSince = d.shield = d.nextSpot = 0;
+    d.dead = false;
+    d.spots.clear();
+    d.resultUntil = 0;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    float dz = at.z - z;
+    if (dist2(at, x, y) + dz * dz > d.radius * d.radius * 0.8f) {  // far: brought to the arena, a little aside
+        Vector3 to;
+        to.x = x + (S.host ? -4.f : 4.f); to.y = y; to.z = z;
+        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, to, FALSE, FALSE, FALSE, -1.0f);
+    }
+    ENTITY::FREEZE_ENTITY_POSITION(me, TRUE);
+    setWanted(me, 0);
+    PLAYER::SET_MAX_WANTED_LEVEL(0);
+    WEAPON::SET_PED_INFINITE_AMMO_CLIP(me, TRUE);
+    int full = ENTITY::GET_ENTITY_MAX_HEALTH(me, FALSE);
+    ENTITY::SET_ENTITY_HEALTH(me, full, Entity{}, FALSE, FALSE);
+    logf("duel: started, first to %d, arena %.0f m", d.firstTo, d.radius);
+}
+
+void duelFinish(Ped me, uint8_t winner, uint8_t why) {
+    Duel& d = g_duel;
+    if (d.phase < DUEL_COUNT) return;
+    ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
+    PLAYER::SET_MAX_WANTED_LEVEL(5);
+    WEAPON::SET_PED_INFINITE_AMMO_CLIP(me, FALSE);
+    uint8_t mine = S.host ? WIN_HOST : WIN_GUEST;
+    d.result = tr2(winner == WIN_DRAW ? D_DRAW : winner == mine ? D_WIN : D_LOSE);
+    d.resultColor = winner == WIN_DRAW ? C_WHITE : winner == mine ? C_GREEN : C_RED;
+    static const Text2 whys[] = {D_WHY_SCORE, D_WHY_FORFEIT, D_WHY_ARENA, D_WHY_TIME, D_WHY_LEFT};
+    int me_ = S.host ? d.hostScore : d.guestScore, them = S.host ? d.guestScore : d.hostScore;
+    char b[160];
+    snprintf(b, sizeof(b), "%d - %d · %s", me_, them, tr2(whys[why < 5 ? why : 0]));
+    d.detail = b;
+    d.resultUntil = nowMs() + 6000;
+    d.phase = DUEL_OFF;
+    duelSay("Duel : " + d.result + " (" + d.detail + ")", d.resultColor);
+    logf("duel: over, %s (%s)", winner == WIN_DRAW ? "draw" : winner == mine ? "won" : "lost", d.detail.c_str());
+}
+
+// Host only: the end, for both.
+void duelEnd(Ped me, uint8_t winner, uint8_t why) {
+    if (g_duel.phase < DUEL_COUNT) return;
+    duelSend(DUEL_END, winner, why);
+    duelFinish(me, winner, why);
+}
+
+void duelScored(Ped me) {  // host: after a down, the score to the guest and maybe the end
+    Duel& d = g_duel;
+    duelSend(DUEL_SCORE, (uint8_t)d.hostScore, (uint8_t)d.guestScore);
+    if (d.hostScore >= d.firstTo) duelEnd(me, WIN_HOST, WHY_SCORE);
+    else if (d.guestScore >= d.firstTo) duelEnd(me, WIN_GUEST, WHY_SCORE);
+}
+
+// We are down: a point for the other.
+void duelPoint(Ped me) {
+    if (S.host) { ++g_duel.guestScore; duelScored(me); }
+    else duelSend(DUEL_DOWN);
+}
+
+// And up again, full health, at one of our spots of the arena away from them.
+void duelGetUp(Ped me, const View& v) {
+    Duel& d = g_duel;
+    if (d.phase != DUEL_FIGHT) return;
+    int full = ENTITY::GET_ENTITY_MAX_HEALTH(me, FALSE);
+    ENTITY::SET_ENTITY_HEALTH(me, full, Entity{}, FALSE, FALSE);
+    const Vector3* best = nullptr;
+    float far2 = -1;
+    for (const Vector3& s : d.spots) {
+        float f = v.posed ? dist2(s, v.x, v.y) : 0;
+        if (f > far2) far2 = f, best = &s;
+        if (f > 15.f * 15.f && (rand() & 1)) break;  // any spot far enough, not always the same
+    }
+    if (best) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(me, *best, FALSE, FALSE, FALSE, -1.0f);
+    d.shield = nowMs() + DUEL_SHIELD_MS;
+    logf("duel: down, score %d - %d (host - guest)", d.hostScore, d.guestScore);
+}
+
+void duelChallenge(Ped me, const View& v) {
+    Duel& d = g_duel;
+    if (!v.present) { consolePrint(tr(T_NOBODY), C_RED); return; }
+    if (d.phase == DUEL_ASKED) {  // they asked first: this is a yes
+        if (S.host) {
+            Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+            float x = at.x, y = at.y, z = at.z;
+            if (v.posed && dist2(at, v.x, v.y) < DUEL_RADIUS * DUEL_RADIUS) x = (x + v.x) / 2, y = (y + v.y) / 2, z = (z + v.z) / 2;
+            duelSend(DUEL_START, (uint8_t)DUEL_FIRST_TO, (uint8_t)(DUEL_RADIUS / 2), x, y, z);
+            duelBegin(me, x, y, z, DUEL_FIRST_TO, DUEL_RADIUS);
+        } else {
+            duelSend(DUEL_ANSWER, 1);
+            d.since = nowMs();  // the host's START comes now
+        }
+        return;
+    }
+    if (d.phase != DUEL_OFF) { consolePrint(tr2(D_BUSY), C_RED); return; }
+    duelSend(DUEL_INVITE);
+    d.phase = DUEL_ASKING;
+    d.since = nowMs();
+    char b[120];
+    snprintf(b, sizeof(b), tr2(D_SENT), v.name.c_str());
+    duelSay(b, C_ORANGE);
+}
+
+// Ctrl+F3 or /no: refuse an invitation, take back ours, or give up the duel.
+void duelRefuse(Ped me) {
+    Duel& d = g_duel;
+    if (d.phase == DUEL_ASKED || d.phase == DUEL_ASKING) {
+        duelSend(DUEL_ANSWER, 0);
+        d.phase = DUEL_OFF;
+    } else if (d.phase >= DUEL_COUNT) {
+        if (S.host) duelEnd(me, WIN_GUEST, WHY_FORFEIT);
+        else duelSend(DUEL_FORFEIT, 0, WHY_FORFEIT);
+    }
+}
+
+void duelReceive(Ped me, const View& v, const DuelPacket& p) {
+    Duel& d = g_duel;
+    char b[160];
+    switch (p.op) {
+        case DUEL_INVITE:
+            if (d.phase == DUEL_OFF) {
+                d.phase = DUEL_ASKED;
+                d.since = nowMs();
+                snprintf(b, sizeof(b), tr2(D_ASKS), v.name.c_str());
+                duelSay(b, C_ORANGE);
+            } else if (d.phase == DUEL_ASKING) {  // both asked at once: on with it
+                d.phase = DUEL_ASKED;
+                if (S.host) duelChallenge(me, v);
+            }
+            break;
+        case DUEL_ANSWER:
+            if (p.a && S.host && d.phase == DUEL_ASKING) { d.phase = DUEL_ASKED; duelChallenge(me, v); }
+            else if (!p.a && (d.phase == DUEL_ASKING || d.phase == DUEL_ASKED)) {
+                d.phase = DUEL_OFF;
+                snprintf(b, sizeof(b), tr2(D_REFUSED), v.name.c_str());
+                duelSay(b, C_GREY);
+            }
+            break;
+        case DUEL_START:
+            if (!S.host && d.phase < DUEL_COUNT) duelBegin(me, p.x, p.y, p.z, p.a, p.b * 2.f);
+            break;
+        case DUEL_DOWN:
+            if (S.host && d.phase == DUEL_FIGHT) { ++d.hostScore; duelScored(me); }
+            break;
+        case DUEL_SCORE:
+            if (!S.host) d.hostScore = p.a, d.guestScore = p.b;
+            break;
+        case DUEL_END:
+            if (!S.host) duelFinish(me, p.a, p.b);
+            break;
+        case DUEL_FORFEIT:
+            if (S.host) duelEnd(me, WIN_HOST, p.b);
+            break;
+    }
+}
+
+// Every frame, on the script thread.
+void duelTick(Ped me, const View& v, double t) {
+    Duel& d = g_duel;
+    std::deque<DuelPacket> in;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        in.swap(g_peer.duels);
+    }
+    for (const DuelPacket& p : in) duelReceive(me, v, p);
+    int key = g_duelKey.exchange(0);
+    if (key == 1) duelChallenge(me, v);
+    else if (key == 2) duelRefuse(me);
+
+    if (d.phase == DUEL_ASKING || d.phase == DUEL_ASKED) {
+        if (!v.present || t - d.since > DUEL_INVITE_MS) { d.phase = DUEL_OFF; duelSay(tr2(D_EXPIRED), C_GREY); }
+        return;
+    }
+    if (d.phase < DUEL_COUNT) return;
+    if (!v.present) { duelFinish(me, S.host ? WIN_HOST : WIN_GUEST, WHY_LEFT); return; }
+    if (PLAYER::GET_PLAYER_WANTED_LEVEL(me) > 0) setWanted(me, 0);
+    if (d.phase == DUEL_COUNT) {
+        if (t < d.fightAt) return;
+        ENTITY::FREEZE_ENTITY_POSITION(me, FALSE);
+        d.phase = DUEL_FIGHT;
+    }
+    // A real death (a fall, a car): counted, and back to the arena once up again.
+    bool dead = PED::IS_PED_DEAD_OR_DYING(me, TRUE);
+    if (dead && !d.dead) duelPoint(me);
+    if (!dead && d.dead) duelGetUp(me, v);
+    d.dead = dead;
+    if (dead || d.phase != DUEL_FIGHT) return;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    float dz = at.z - d.cz;
+    bool inside = dist2(at, d.cx, d.cy) + dz * dz < d.radius * d.radius;
+    bool driving = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE);
+    if (inside && !driving && t >= d.nextSpot) {
+        d.nextSpot = t + 1000;
+        bool known = false;
+        for (const Vector3& s : d.spots) known = known || dist2(s, at.x, at.y) < 9.f;
+        if (!known && d.spots.size() < 48) d.spots.push_back(at);
+    }
+    if (inside && !driving) d.outSince = 0;
+    else if (d.outSince == 0) d.outSince = t;
+    else if (t - d.outSince > DUEL_OUT_MS) {
+        d.outSince = 0;
+        if (S.host) duelEnd(me, WIN_GUEST, WHY_ARENA);
+        else duelSend(DUEL_FORFEIT, 0, WHY_ARENA);
+    }
+    if (S.host && t >= d.endAt)
+        duelEnd(me, d.hostScore > d.guestScore ? WIN_HOST : d.guestScore > d.hostScore ? WIN_GUEST : WIN_DRAW, WHY_TIME);
+}
+
+bool inDuel() { return g_duel.phase >= DUEL_COUNT; }
+
+void drawDuel(float k, const View& v) {
+    Duel& d = g_duel;
+    double t = nowMs();
+    char b[160];
+    if (d.phase == DUEL_ASKED) {  // the invitation card, with its 20 s running out
+        float w = 0.30f * k, h = 0.072f, x = 0.5f - w / 2, y = 0.11f;
+        box(x, y, w, h, 0.008f, 0x0B0D12E8, k);
+        drawText("DUEL", x + 0.014f * k, y + 0.010f, 0.0115f, C_ORANGE, 0);
+        snprintf(b, sizeof(b), tr2(D_ASKS), v.name.c_str());
+        drawText(b, x + 0.014f * k, y + 0.028f, 0.0145f, C_WHITE, 0);
+        drawText(tr2(D_KEYS), x + 0.014f * k, y + 0.050f, 0.0105f, C_GREY, 0);
+        float left = 1 - (float)((t - d.since) / DUEL_INVITE_MS);
+        drawRect(x, y + h - 0.0025f, w * (left < 0 ? 0 : left), 0.0025f, C_ORANGE);
+    }
+    if (d.phase == DUEL_COUNT) {
+        int n = (int)std::ceil((d.fightAt - t) / 1000.0);
+        snprintf(b, sizeof(b), "%d", n < 1 ? 1 : n);
+        drawText(b, 0.5f + 0.002f * k, 0.352f, 0.09f, 0x000000A0, 1);
+        drawText(b, 0.5f, 0.35f, 0.09f, C_WHITE, 1);
+        snprintf(b, sizeof(b), tr2(D_FIRST_TO), d.firstTo);
+        drawText(b, 0.5f, 0.46f, 0.016f, C_GREY, 1);
+    }
+    if (d.phase == DUEL_FIGHT) {
+        if (t - d.fightAt < 900) drawText(tr2(D_FIGHT), 0.5f, 0.36f, 0.06f, C_ORANGE, 1);
+        int mine = S.host ? d.hostScore : d.guestScore, theirs = S.host ? d.guestScore : d.hostScore;
+        float w = 0.26f * k, x = 0.5f - w / 2, y = 0.014f;
+        box(x, y, w, 0.040f, 0.007f, 0x0B0D12E0, k);
+        drawText(S.name.c_str(), x + 0.012f * k, y + 0.012f, 0.0125f, C_WHITE, 0);
+        drawText(v.name.c_str(), x + w - 0.012f * k, y + 0.012f, 0.0125f, C_WHITE, 2);
+        snprintf(b, sizeof(b), "%d - %d", mine, theirs);
+        drawText(b, 0.5f, y + 0.007f, 0.022f, C_ORANGE, 1);
+        int left = (int)((d.endAt - t) / 1000);
+        snprintf(b, sizeof(b), "%d:%02d · ", left / 60, left % 60);
+        std::string sub = b;
+        snprintf(b, sizeof(b), tr2(D_FIRST_TO), d.firstTo);
+        sub += b;
+        drawText(sub.c_str(), 0.5f, y + 0.045f, 0.0095f, C_GREY, 1);
+        if (d.outSince > 0) {
+            snprintf(b, sizeof(b), tr2(D_BACK), (int)std::ceil((DUEL_OUT_MS - (t - d.outSince)) / 1000.0));
+            drawText(b, 0.5f, 0.30f, 0.02f, C_RED, 1);
+        }
+    }
+    if (t < d.resultUntil) {
+        float a = (float)((d.resultUntil - t) / 500.0);
+        drawText(d.result.c_str(), 0.5f, 0.33f, 0.06f, fade(d.resultColor, a), 1);
+        drawText(d.detail.c_str(), 0.5f, 0.41f, 0.018f, fade(C_WHITE, a), 1);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Co-op heists. A store robbery runs in the robber's own game (the store's script plays for its local player
+// only), so each game robs its own clerk. Solana tells the partner where, shares the stars (the accomplice rule
+// of shareWorld) and keeps the team's take on both screens.
+// shortcut: the take is a tally, not money moved from one game to the other (no native nor ViceHook export
+// writes an arbitrary cash amount); give each their half once ViceHook can set the cash.
+// Idea from LuzLink's store robberies (MIT); the code is Solana's own.
+// ---------------------------------------------------------------------------
+enum Text3 { H_STARTED, H_YOU, H_LOOT, H_YOU_LOOT, H_DONE, H_TEAM, H_FAILED, H_TAKE, J_JOINED, J_LEFT, H_COUNT_ };
+const char* const TEXTS3[][H_COUNT_] = {
+    {"%s is robbing a store · %s", "robbery under way: get away to keep the take", "%s took $%d", "+$%d",
+     "HEIST DONE", "$%d for the team", "the heist failed", "take $%d", "%s joined the game", "%s left the game"},
+    {"%s braque un magasin · %s", "braquage en cours : échappe-toi pour garder le butin", "%s a pris %d $", "+%d $",
+     "BRAQUAGE RÉUSSI", "%d $ pour l’équipe", "le braquage a échoué", "butin %d $", "%s a rejoint la partie", "%s a quitté la partie"},
+    {"%s atraca una tienda · %s", "atraco en curso: escapa para quedarte el botín", "%s se llevó %d $", "+%d $",
+     "GOLPE LOGRADO", "%d $ para el equipo", "el atraco fracasó", "botín %d $", "%s se unió a la partida", "%s dejó la partida"},
+    {"%s sta rapinando un negozio · %s", "rapina in corso: scappa per tenerti il bottino", "%s ha preso %d $", "+%d $",
+     "COLPO RIUSCITO", "%d $ per la squadra", "la rapina è fallita", "bottino %d $", "%s è entrato in partita", "%s ha lasciato la partita"},
+    {"%s грабит магазин · %s", "ограбление: уйди от погони, чтобы сохранить добычу", "%s взял %d $", "+%d $",
+     "ОГРАБЛЕНИЕ УДАЛОСЬ", "%d $ на команду", "ограбление провалилось", "добыча %d $", "%s присоединился к игре", "%s покинул игру"},
+};
+const char* tr3(Text3 t) {
+    int i = S.language == "fr" ? 1 : S.language == "es" ? 2 : S.language == "it" ? 3 : S.language == "ru" ? 4 : 0;
+    return TEXTS3[i][t];
+}
+
+// A line under the session bar, for four seconds: who came, who left, who robs what.
+struct Notice { std::string text; uint32_t color = C_WHITE; double at = -1e9; } g_notice;
+void notice(const std::string& text, uint32_t color) { g_notice = {text, color, nowMs()}; }
+
+struct Heist {
+    bool on = false;                     // I am robbing a store
+    double since = 0, lastThreat = 0, calmSince = 0, nextLook = 0;
+    int64_t wallet = -1;                 // my cash when last read
+    int take = 0;                        // this heist's take, both players
+    int team = 0;                        // the session's take
+    bool partnerOn = false;              // the partner is robbing one
+    std::string banner, sub;
+    uint32_t bannerColor = C_WHITE;
+    double bannerUntil = 0;
+} g_heist;
+
+constexpr double HEIST_QUIET_MS = 15000;   // no threat for that long and no star: got away
+constexpr double HEIST_CALM_MS = 4000;
+constexpr double HEIST_MAX_MS = 10 * 60000.0;
+constexpr int HEIST_MAX_LOOT = 50000;      // more at once is not a till
+
+void heistSend(uint8_t op, int amount = 0, uint8_t ok = 0, float x = 0, float y = 0, float z = 0) {
+    HeistPacket p{};
+    p.op = op; p.amount = amount; p.ok = ok; p.x = x; p.y = y; p.z = z;
+    sendReliable(&p, sizeof(p), PACKET_HEIST, offsetof(HeistPacket, id));
+}
+
+// The cash item of the player's inventory (currency_cash), as LuzLink reads it; -1 when the game won't say.
+int64_t walletOf(Ped me) {
+    uint32_t inv = (uint32_t)INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED(me);
+    if (inv == 0) return -1;
+    int n = INVENTORY::_INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID((int)inv, 0x7C407083, TRUE);
+    return n >= 0 ? n : -1;
+}
+
+void heistBanner(bool ok, int take) {
+    char b[96];
+    g_heist.banner = ok ? tr3(H_DONE) : tr3(H_FAILED);
+    g_heist.bannerColor = ok ? C_GREEN : C_RED;
+    snprintf(b, sizeof(b), tr3(H_TEAM), take);
+    g_heist.sub = ok && take > 0 ? b : "";
+    g_heist.bannerUntil = nowMs() + 6000;
+}
+
+void heistEnd(bool ok) {
+    Heist& h = g_heist;
+    if (!h.on) return;
+    h.on = false;
+    if (!ok) h.team -= h.take;  // a take you did not get away with is not the team's
+    heistSend(HEIST_END, h.take, ok ? 1 : 0);
+    heistBanner(ok, h.take);
+    logf("heist %s, take $%d (team $%d)", ok ? "done" : "failed", h.take, h.team);
+}
+
+// Am I threatening a store's staff? Aiming at a ped who works there (a scenario or already scared), inside.
+bool threateningStaff(Ped me, const Vector3& p) {
+    if (INTERIOR::GET_INTERIOR_FROM_ENTITY(me) == 0) return false;
+    alignas(16) Entity target{};
+    if (!PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT(PLAYER::GET_PLAYER_INDEX(), reinterpret_cast<Any>(&target))) return false;
+    if (!target.valid() || target == me || target == g_body || !ENTITY::DOES_ENTITY_EXIST(target) ||
+        !ENTITY::IS_ENTITY_A_PED(target) || PED::IS_PED_DEAD_OR_DYING(target, TRUE))
+        return false;
+    Vector3 q = ENTITY::GET_ENTITY_COORDS(target, FALSE);
+    float dx = q.x - p.x, dy = q.y - p.y, dz = q.z - p.z;
+    if (dx * dx + dy * dy + dz * dz > 16.f * 16.f) return false;
+    return PED::IS_PED_USING_ANY_SCENARIO(target, FALSE) || PED::_IS_PED_INTIMIDATED(target);
+}
+
+// Every frame, on the script thread.
+void heistTick(Ped me, const View& v, double t) {
+    Heist& h = g_heist;
+    std::deque<HeistPacket> in;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        in.swap(g_peer.heists);
+    }
+    char b[160];
+    for (const HeistPacket& p : in) {
+        if (p.op == HEIST_START) {
+            h.partnerOn = true;
+            Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+            float dx = p.x - at.x, dy = p.y - at.y;
+            char where[24];
+            snprintf(where, sizeof(where), "%.0f m", std::sqrt(dx * dx + dy * dy));
+            snprintf(b, sizeof(b), tr3(H_STARTED), v.name.c_str(), where);
+            notice(b, C_ORANGE);
+            feedPush(b, C_ORANGE);
+        } else if (p.op == HEIST_LOOT && p.amount > 0 && p.amount <= HEIST_MAX_LOOT) {
+            h.team += p.amount;
+            if (h.on) h.take += p.amount;
+            snprintf(b, sizeof(b), tr3(H_LOOT), v.name.c_str(), p.amount);
+            feedPush(b, C_GREEN);
+        } else if (p.op == HEIST_END) {
+            h.partnerOn = false;
+            int take = p.amount < 0 ? 0 : p.amount;
+            if (!p.ok) h.team -= std::min(take, h.team);
+            if (!h.on) heistBanner(p.ok != 0, take);
+        }
+    }
+    if (g_sock == INVALID_SOCKET || t < h.nextLook) return;
+    h.nextLook = t + 200;
+    Vector3 p = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    bool dead = PED::IS_PED_DEAD_OR_DYING(me, TRUE);
+    if (!dead && !inDuel() && threateningStaff(me, p)) {
+        if (!h.on) {
+            h.on = true;
+            h.since = t;
+            h.calmSince = 0;
+            h.take = 0;
+            h.wallet = walletOf(me);
+            heistSend(HEIST_START, 0, 0, p.x, p.y, p.z);
+            notice(tr3(H_YOU), C_ORANGE);
+            logf("heist started, cash $%lld", (long long)h.wallet);
+        }
+        h.lastThreat = t;
+    }
+    if (!h.on) return;
+    int64_t w = walletOf(me);
+    if (w >= 0 && h.wallet >= 0 && w - h.wallet >= 25 && w - h.wallet <= HEIST_MAX_LOOT) {
+        int got = (int)(w - h.wallet);
+        h.take += got;
+        h.team += got;
+        heistSend(HEIST_LOOT, got);
+        snprintf(b, sizeof(b), tr3(H_YOU_LOOT), got);
+        feedPush(b, C_GREEN);
+    }
+    if (w >= 0) h.wallet = w;
+    if (dead) { heistEnd(false); return; }
+    bool calm = PLAYER::GET_PLAYER_WANTED_LEVEL(me) == 0 && t - h.lastThreat > HEIST_QUIET_MS;
+    if (!calm) h.calmSince = 0;
+    else if (h.calmSince == 0) h.calmSince = t;
+    if ((calm && t - h.calmSince > HEIST_CALM_MS) || t - h.since > HEIST_MAX_MS) {
+        if (h.take > 0) heistEnd(true);
+        else { h.on = false; heistSend(HEIST_END, 0, 0); }  // threatened, took nothing: no banner
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The in-game look: dark pills, white text, the partner's colour as the only accent. Layout ideas from
+// ReVIvedMP's tags and session bar (GPL, nothing of their code is here).
+// ---------------------------------------------------------------------------
+constexpr uint32_t C_PILL = 0x0B0F14B0, C_MUTED = 0xB4BEC8FF;
+
+// The width of a text of height `size`, as a fraction of the window: measured once per string with GDI in
+// Segoe UI Semibold, the font ViceHook draws with. Script thread only.
+float textW(const std::string& s, float size, float k) {
+    static std::unordered_map<std::string, float> cache;
+    static HDC dc = nullptr;
+    auto it = cache.find(s);
+    if (it != cache.end()) return it->second * size * k;
+    if (!dc) {
+        dc = CreateCompatibleDC(nullptr);
+        SelectObject(dc, CreateFontW(-100, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_TT_PRECIS,
+                                     CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI"));
+    }
+    std::wstring w(MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), nullptr, 0), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), (int)s.size(), w.data(), (int)w.size());
+    SIZE ext{};
+    float per = GetTextExtentPoint32W(dc, w.c_str(), (int)w.size(), &ext) ? ext.cx / 100.f : 0.5f * (float)w.size();
+    if (cache.size() > 512) cache.clear();
+    cache[s] = per;
+    return per * size * k;
+}
+
+void pill(float x, float y, float w, float h, uint32_t c, float k) { box(x, y, w, h, h / 2, c, k, 5); }
+
+// A text's top for it to sit in the middle of a band of height h starting at y.
+float mid(float y, float h, float size) { return y + h / 2 - size * 0.68f; }
+
+// A pill made of parts laid out left to right, centred on cx: a coloured dot, then texts with dot separators.
+struct Part { std::string text; uint32_t color; float size; };
+float partsWidth(const std::vector<Part>& parts, float h, float k, bool dot) {
+    float pad = h * 0.45f * k, gap = h * 0.42f * k, w = 2 * pad;
+    if (dot) w += h * 0.30f * k + gap;
+    for (size_t i = 0; i < parts.size(); ++i) w += textW(parts[i].text, parts[i].size, k) + (i ? 2 * gap : 0);
+    return w;
+}
+void drawParts(const std::vector<Part>& parts, float cx, float y, float h, uint32_t dotColor, float a, float k) {
+    bool dot = dotColor != 0;
+    float pad = h * 0.45f * k, gap = h * 0.42f * k, w = partsWidth(parts, h, k, dot), x = cx - w / 2 + pad;
+    pill(cx - w / 2, y, w, h, fade(C_PILL, a), k);
+    if (dot) {
+        float d = h * 0.30f;
+        pill(x, y + (h - d) / 2, d * k, d, fade(dotColor, a), k);
+        x += d * k + gap;
+    }
+    for (size_t i = 0; i < parts.size(); ++i) {
+        if (i) {  // a small dot between two parts
+            float d = h * 0.12f;
+            drawRect(x + gap - d * k / 2, y + (h - d) / 2, d * k, d, fade(0xB4BEC8B0, a));
+            x += 2 * gap;
+        }
+        drawText(parts[i].text.c_str(), x, mid(y, h, parts[i].size), parts[i].size, fade(parts[i].color, a), 0);
+        x += textW(parts[i].text, parts[i].size, k);
+    }
+}
+
+std::string metresText(float d) {
+    char b[24];
+    if (d < 1000) snprintf(b, sizeof(b), "%.0f m", d);
+    else snprintf(b, sizeof(b), "%.1f km", d / 1000);
+    return b;
+}
+
+// The tag over the partner's head: a pill with their colour, name and distance, a small pointer under it.
+// Smaller and fainter far away, dimmed when a wall is in between, pinned to the screen's edge when off screen.
+void drawTag(const View& v, const Vector3& me, float k) {
+    static float cx = -1, cy = -1;
+    Vector3 head;
+    head.x = v.x; head.y = v.y; head.z = v.z + 0.98f;  // v is the body's centre, a metre above the ground
+    float mx = v.x - me.x, my = v.y - me.y, mz = v.z - me.z, d = std::sqrt(mx * mx + my * my + mz * mz);
+    float s = std::min(1.f, std::max(0.6f, 1.1f - d / 200)), a = std::min(1.f, std::max(0.55f, 1 - std::max(0.f, d - 150) / 350));
+    if (v.flags & POSE_DEAD) a *= 0.5f;
+    float sx = -1, sy = -1;
+    bool on = GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(head, reinterpret_cast<Any>(&sx), reinterpret_cast<Any>(&sy)) &&
+              sx >= 0.02f && sx <= 0.98f && sy >= 0.05f && sy <= 0.97f;
+    float ang = 0;
+    if (!on) {  // where they are, around the screen's centre: ahead on top, behind at the bottom
+        Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD(), r = CAM::GET_GAMEPLAY_CAM_ROT(2);
+        float yaw = rad(r.z), dx = v.x - cam.x, dy = v.y - cam.y;
+        ang = std::atan2(dx * std::cos(yaw) + dy * std::sin(yaw), -dx * std::sin(yaw) + dy * std::cos(yaw));
+        sx = 0.5f + 0.5f * std::sin(ang);
+        sy = 0.5f - 0.5f * std::cos(ang);
+        s = 0.85f;
+    } else if (!tagVisible(head)) {
+        a *= 0.5f;
+    }
+    if (cx < 0 || std::fabs(sx - cx) > 0.25f || std::fabs(sy - cy) > 0.25f) cx = sx, cy = sy;
+    else cx += (sx - cx) * 0.6f, cy += (sy - cy) * 0.6f;
+
+    float h = 0.0265f * s;
+    std::vector<Part> parts = {{v.name, C_WHITE, 0.0165f * s}, {metresText(d), C_MUTED, 0.0132f * s}};
+    float w = partsWidth(parts, h, k, true), x = cx, y;
+    if (on) {
+        float tip = 0.0058f * s;  // the pointer: a few bands narrowing down to the head
+        y = cy - tip - h - 0.0008f;
+        for (int i = 0; i < 4; ++i)
+            drawRect(cx - tip * k * (1 - i / 4.f), y + h + tip * i / 4, 2 * tip * k * (1 - i / 4.f), tip / 4, fade((v.color & 0xFFFFFF00) | 0xE6, a));
+    } else {
+        x = std::min(1 - w / 2 - 0.02f * k, std::max(w / 2 + 0.02f * k, cx));
+        y = std::min(0.93f, std::max(0.11f, cy)) - h / 2;  // clear of the session bar and its notice
+        float px = x + std::sin(ang) * (w / 2 + 0.010f * k), py = y + h / 2 - std::cos(ang) * (h / 2 + 0.010f), dd = 0.008f;
+        pill(px - dd * k / 2, py - dd / 2, dd * k, dd, fade(v.color | 0xFF, a), k);  // a dot on the side they are
+    }
+    drawParts(parts, x, y, h, v.color | 0xFF, a, k);
+}
+
+void drawFeed(float k) {  // the last chat lines and events, top left, each on its pill
+    if (g_consoleOpen) return;
+    const double life = 12000;
+    const float size = 0.0128f, h = 0.024f, x = 0.014f * k, pad = 0.009f * k;
+    double t = nowMs();
+    std::lock_guard<std::mutex> l(g_consoleLock);
+    while (!g_feed.empty() && t - g_feed.front().at > life) g_feed.pop_front();
+    size_t first = g_feed.size() > 6 ? g_feed.size() - 6 : 0;
+    float y = 0.07f;  // under what other tools draw in the corner (frame counters)
+    for (size_t i = first; i < g_feed.size(); ++i, y += h + 0.004f) {
+        float a = std::min(1.f, (float)((life - (t - g_feed[i].at)) / 1000.0));  // fades out in its last second
+        std::string s = clip(g_feed[i].text, 110);
+        pill(x, y, textW(s, size, k) + 2 * pad, h, fade(C_PILL, a), k);
+        drawText(s.c_str(), x + pad, mid(y, h, size), size, fade(g_feed[i].color | 0xFF, a), 0);
+    }
+}
+
+int pingOf() {
+    std::lock_guard<std::mutex> l(g_peerLock);
+    return g_peer.rtt;
+}
+
+void draw(const View& v, const Vector3& me) {
+    static double born = nowMs(), linkedAt = -1e9, barUntil = born + 12000;
+    static bool wasPresent = false;
+    static std::string lastNews, lastName;
+    double t = nowMs();
+    char b[160];
+    if (v.present && !wasPresent) {
+        linkedAt = t;
+        snprintf(b, sizeof(b), tr3(J_JOINED), v.name.c_str());
+        notice(b, C_GREEN);
+    } else if (!v.present && wasPresent) {
+        snprintf(b, sizeof(b), tr3(J_LEFT), lastName.c_str());
+        notice(b, C_GREY);
+    }
+    wasPresent = v.present;
+    if (v.present) lastName = v.name;
+    // The bar shows for a few seconds when something changes (and while the console is open), never all the time:
+    // anything drawn keeps ViceHook's overlay window over the game and repainted, which costs frames.
+    std::string news = std::to_string(v.present) + v.name + std::to_string(g_heist.on || g_heist.partnerOn);
+    if (news != lastNews) barUntil = std::max(barUntil, t + 6000), lastNews = news;
+    if (g_heist.on || g_heist.partnerOn) barUntil = std::max(barUntil, t + 1000);  // kept up during a heist
+
+    float k = 1.0f / aspect();  // a height unit, as a width
+    float in = (float)((t - born) / 420.0);  // slides down and fades in, once, when the script starts
     if (in > 1) in = 1;
     float ease = 1 - (1 - in) * (1 - in) * (1 - in);
-    float k = 1.0f / aspect();  // a height unit, as a width
-    float vis = g_consoleOpen ? 1.f : (float)((cardUntil - t) / 400.0);  // fades out in its last 0.4 s
+    float vis = g_consoleOpen ? 1.f : (float)((barUntil - t) / 400.0);  // fades out in its last 0.4 s
     ease *= vis > 1 ? 1 : vis < 0 ? 0 : vis;
-    if (ease > 0.01f) {
-    float w = 0.235f * k, h = 0.056f, r = 0.007f, x = 0.014f * k - (1 - ease) * 0.03f * k, y = 0.018f;
-    uint32_t tone = v.present ? C_GREEN : C_ORANGE;
-
-    box(x - 0.0012f * k, y - 0.0012f, w + 0.0024f * k, h + 0.0024f, r + 0.0012f, fade(0xFFFFFF0E, ease), k);  // hairline edge
-    box(x, y, w, h, r, fade(0x0B0D12E0, ease), k);
-
-    float dot = 0.0065f, cx = x + 0.013f * k, cy = y + 0.0125f;  // green: linked, orange: waiting
-    drawRect(cx - dot * k / 2, cy - dot / 2, dot * k, dot, fade(tone, ease));
-    drawText("SOLANA", x + 0.022f * k, y + 0.0065f, 0.0105f, fade(C_WHITE, ease), 0);
-    float pw = 0.036f * k;  // role pill
-    box(x + w - pw - 0.008f * k, y + 0.0055f, pw, 0.0135f, 0.0045f, fade(0xFFFFFF14, ease), k);
-    drawText(S.host ? "HOST" : "CLIENT", x + w - pw / 2 - 0.008f * k, y + 0.0075f, 0.0085f, fade(C_GREY, ease), 1);
-
-    drawText(title, x + 0.012f * k, y + 0.0235f, 0.0135f, fade(C_WHITE, ease), 0);
-    drawText(detail, x + 0.012f * k, y + 0.0385f, 0.0098f, fade(v.present ? C_GREEN : C_GREY, ease), 0);
-    if (metres[0]) drawText(metres, x + w - 0.010f * k, y + 0.0265f, 0.0155f, fade(C_WHITE, ease), 2);
-
-    // Bottom line: grey while waiting, orange to red once the partner is there. Still: nothing here moves on its own.
-    float track = w - 2 * r * k, tx = x + r * k, ty = y + h - 0.0022f;
-    if (v.present) {
-        for (int i = 0; i < 12; ++i)
-            drawRect(tx + track * i / 12, ty, track / 12 + 0.0004f, 0.0022f, fade(mix(C_ORANGE, C_RED, i / 11.f), ease));
-    } else {
-        drawRect(tx, ty, track, 0.0022f, fade(0xFFFFFF18, ease));
-    }
-    float flash = 1 - (float)((t - linkedAt) / 700.0);  // the card lights up when the partner arrives
-    if (flash > 0) box(x, y, w, h, r, fade(0x3DDC8460, flash), k);
-
-    // Under the card, for the first twelve seconds: the console's key.
-    float hint = 1 - (float)((t - born - 10000) / 2000.0);
-    if (hint > 0 && !g_consoleOpen) drawText(tr(T_KEY), x + 0.004f * k, y + h + 0.006f, 0.0095f, fade(C_GREY, hint > 1 ? ease : hint), 0);
-    }
-    if (S.nameTag && v.posed && g_bodyVisible) {
-        Vector3 head;
-        head.x = v.x; head.y = v.y; head.z = v.z + 0.88f;  // v is the body's centre, a metre above the ground
-        float sx = -1, sy = -1;
-        if (GRAPHICS::GET_SCREEN_COORD_FROM_WORLD_COORD(head, reinterpret_cast<Any>(&sx), reinterpret_cast<Any>(&sy)) &&
-            sx >= 0 && sx <= 1 && sy >= 0 && sy <= 1 && tagVisible(head)) {
-            // Small and a little see-through: a label, not a sign.
-            const uint32_t tag = (v.color & 0xFFFFFF00) | 0xD0;
-            drawText(v.name.c_str(), sx + 0.0008f * k, sy - 0.0142f, 0.015f, 0x00000080, 1);
-            drawText(v.name.c_str(), sx, sy - 0.015f, 0.015f, tag, 1);  // the colour they chose
+    bool duelBar = g_duel.phase == DUEL_FIGHT;  // the duel's score takes the top of the screen
+    float h = 0.0285f, y = 0.012f - (1 - ease) * 0.03f;
+    if (ease > 0.01f && !duelBar) {
+        std::vector<Part> parts = {{"SOLANA", C_WHITE, 0.0118f}};
+        if (!v.present) {
+            if (S.host) snprintf(b, sizeof(b), tr(T_WAITING), S.port);
+            else snprintf(b, sizeof(b), tr(T_CALLING), S.address.c_str(), S.port);
+            std::string status = b;
+            size_t c = status.find(" - ");  // "hosting on port N" / "waiting for…"
+            parts.push_back({status.substr(0, c), C_WHITE, 0.0132f});
+            if (c != std::string::npos) parts.push_back({status.substr(c + 3), C_MUTED, 0.0120f});
+        } else {
+            parts.push_back({S.name + "  &  " + v.name, C_WHITE, 0.0132f});
+            int ping = pingOf();
+            if (ping >= 0) parts.push_back({std::to_string(ping) + " ms", C_MUTED, 0.0120f});
+            if (v.posed) {
+                float dx = v.x - me.x, dy = v.y - me.y, dz = v.z - me.z;
+                parts.push_back({metresText(std::sqrt(dx * dx + dy * dy + dz * dz)), C_MUTED, 0.0120f});
+            }
+            if (g_heist.on || g_heist.partnerOn || g_heist.team > 0) {
+                snprintf(b, sizeof(b), tr3(H_TAKE), g_heist.team);
+                parts.push_back({b, (g_heist.on || g_heist.partnerOn) ? C_ORANGE : C_GREEN, 0.0120f});
+            }
         }
+        drawParts(parts, 0.5f, y, h, v.present ? C_GREEN : C_ORANGE, ease, k);
+        float flash = 1 - (float)((t - linkedAt) / 700.0);  // the bar lights up when the partner arrives
+        if (flash > 0) {
+            float w = partsWidth(parts, h, k, true);
+            pill(0.5f - w / 2, y, w, h, fade(0x3DDC8460, flash), k);
+        }
+        float hint = 1 - (float)((t - born - 10000) / 2000.0);  // under the bar, for the first twelve seconds
+        if (hint > 0 && !g_consoleOpen) drawText(tr(T_KEY), 0.5f, y + h + 0.006f, 0.0098f, fade(C_MUTED, hint > 1 ? ease : hint), 1);
     }
+    float na = std::min(1.f, (float)((4000 - (t - g_notice.at)) / 400.0));  // the notice: four seconds, faded out
+    if (na > 0 && !duelBar) {
+        float ny = (ease > 0.01f ? y + h : 0.012f) + 0.008f + (t - born < 12000 && ease > 0.01f ? 0.016f : 0);
+        drawParts({{g_notice.text, C_WHITE, 0.0128f}}, 0.5f, ny, 0.026f, g_notice.color, na, k);
+    }
+    if (t < g_heist.bannerUntil) {  // the end of a heist, like the end of a duel
+        float a = (float)((g_heist.bannerUntil - t) / 500.0);
+        drawText(g_heist.banner.c_str(), 0.5f + 0.002f * k, 0.332f, 0.05f, fade(0x000000A0, a), 1);
+        drawText(g_heist.banner.c_str(), 0.5f, 0.33f, 0.05f, fade(g_heist.bannerColor, a), 1);
+        if (!g_heist.sub.empty()) drawText(g_heist.sub.c_str(), 0.5f, 0.40f, 0.02f, fade(C_WHITE, a), 1);
+    }
+    if (S.nameTag && v.posed && g_bodyVisible) drawTag(v, me, k);
+    drawFeed(k);
+    drawDuel(k, v);
     drawConsole(k);  // last: above the name tag
 }
 
@@ -1205,10 +1952,15 @@ void runLine(const std::string& line, const View& v) {
     char out[192];
     if (line[0] != '/') {  // a message
         if (!v.present) { consolePrint(tr(T_NOBODY), C_RED); return; }
-        ChatPacket c{};
-        strncpy(c.text, line.c_str(), CHAT_MAX - 1);
-        send(&c, sizeof(c), PACKET_CHAT);
+        static double lastSaid = -1e9;
+        if (nowMs() - lastSaid < 500) return;  // a held Enter is not a flood
+        lastSaid = nowMs();
+        SayPacket c{};
+        std::string text = clip(line, CHAT_MAX - 4);  // cut on a character, never inside one
+        strncpy(c.chat.text, text.c_str(), CHAT_MAX - 1);
+        sendReliable(&c, sizeof(c), PACKET_CHAT, offsetof(SayPacket, id));
         consolePrint(S.name + ": " + line, S.color);
+        feedPush(S.name + ": " + line, S.color);
         return;
     }
     std::string cmd = line.substr(0, line.find(' '));
@@ -1224,6 +1976,10 @@ void runLine(const std::string& line, const View& v) {
     } else if (cmd == "/wanted" && (S.host || g_cheatsAllowed)) {  // a cheat: allowed like the F4 menu
         int n = atoi(line.c_str() + cmd.size());
         setWanted(PLAYER::PLAYER_PED_ID(), n < 0 ? 0 : n > 5 ? 5 : n);
+    } else if (cmd == "/duel") {
+        duelChallenge(PLAYER::PLAYER_PED_ID(), v);
+    } else if (cmd == "/no") {
+        duelRefuse(PLAYER::PLAYER_PED_ID());
     } else if (cmd == "/clear") {
         std::lock_guard<std::mutex> l(g_consoleLock);
         g_lines.clear();
@@ -1244,7 +2000,6 @@ void runLine(const std::string& line, const View& v) {
 // police it brings, in the shared world). An accomplice shares it: while the police are after one, the other in the
 // same vehicle or within ACCOMPLICE_M rises to that level, and the police of both games then hunt both (hunted).
 // Each game decides for its own player only, from the partner's level and where they are. The clock stays the host's.
-float dist2(const Vector3& a, float x, float y) { return (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y); }
 bool isCopy(const Entity& e);
 constexpr float ACCOMPLICE_M = 12.f;
 bool g_clockTaken = false;
@@ -1275,12 +2030,32 @@ void shareWorld(Ped me, const View& v) {
         theirs = g_peer.wanted, hour = g_peer.hour, minute = g_peer.minute;
     }
     int mine = PLAYER::GET_PLAYER_WANTED_LEVEL(me);
-    if (theirs > mine && !PED::IS_PED_DEAD_OR_DYING(me, TRUE) && together(me, v)) {
+    // Raised once per rise of theirs, never again for the same level: lost police stay lost (else, together, each
+    // one's lost stars came back from the other's within a second, for ever). And not in the 5 s after losing ours.
+    static int raisedFor = 0, lastMine = 0;
+    static double calmUntil = 0;
+    double now = nowMs();
+    if (lastMine > 0 && mine == 0) calmUntil = now + 5000;
+    lastMine = mine;
+    if (theirs == 0) raisedFor = 0;
+    if (theirs > mine && theirs > raisedFor && now >= calmUntil && !inDuel() && !PED::IS_PED_DEAD_OR_DYING(me, TRUE) && together(me, v)) {
+        raisedFor = theirs;
         setWanted(me, theirs);
         logf("accomplice: wanted level %d, as the partner's", theirs);
         if (mine == 0) showNotification(tr(T_ACCOMPLICE));
     }
     if (S.host) return;
+    WeatherState w;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        w = g_peer.weather;
+    }
+    static WeatherState applied{};
+    if (w.from && w.to && (w.from != applied.from || w.to != applied.to || std::fabs(w.blend - applied.blend) > 0.02f)) {
+        if (w.from != applied.from || w.to != applied.to) logf("weather set to the host's: 0x%08X > 0x%08X", w.from, w.to);
+        applied = w;
+        MISC::SET_CURR_WEATHER_STATE(w.from, w.to, w.blend, TRUE);
+    }
     if (hour >= 0) {
         int gap = std::abs((CLOCK::GET_CLOCK_HOURS() * 60 + CLOCK::GET_CLOCK_MINUTES()) - (hour * 60 + minute));
         if (std::min(gap, 1440 - gap) > 2) {  // a few minutes of drift between packets is no reason to jump
@@ -1645,7 +2420,7 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
         // At whom the real one fights: us, or the partner (their body here); anyone else, straight ahead.
         Entity aim = (c.flags & WORLD_AT_RECEIVER) ? Entity(me) : (c.flags & WORLD_AT_SENDER) && g_body.valid() ? Entity(g_body) : Entity{};
         Vector3 to = aim.valid() ? ENTITY::GET_ENTITY_COORDS(aim, FALSE) : at, from = at;
-        float h = s.heading * 3.14159265f / 180.f;
+        float h = rad(s.heading);
         float fx = -std::sin(h), fy = std::cos(h), tx = to.x - at.x, ty = to.y - at.y, tl = std::sqrt(tx * tx + ty * ty);
         if (!aim.valid() || tl < 1.f) {
             to.x = at.x + fx * 30.f; to.y = at.y + fy * 30.f; to.z = at.z;
@@ -1722,6 +2497,10 @@ void guestWorld(Ped me, const View& v) {
     bool on = v.posed && t - last < 1500 && std::sqrt(dist2(at, v.x, v.y)) < WORLD_SHARED;
     if (on != g_worldOn) {
         g_worldOn = on;
+        // The *_THIS_FRAME multipliers below last one engine frame, and the script runs at ~20 a second: our town
+        // came back between two. These caps stay set until changed (LuzLink's notes).
+        vh::invoke<void>(0x5500241FDEFFE663ull, on ? 0.0f : 1.0f);  // vehicle density cap
+        vh::invoke<void>(0x370CEFE995818886ull, on ? 0.0f : 1.0f);  // ambient ped density cap
         if (!on) dropAllCopies();
         logf(on ? "near the host: its people and traffic replace ours" : "away from the host: our own town again");
         if (v.posed) showNotification(tr(on ? T_WORLD_ON : T_WORLD_OFF));
@@ -1744,6 +2523,10 @@ void guestWorld(Ped me, const View& v) {
         for (int i = 0; i < n; ++i) {
             Entity e = found[i];
             if (e == me || e == mine || e == g_body || e == g_car || isCopy(e) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(e)) continue;
+            // Never the other hero, nor shopkeepers and people at work (an interior, a scenario): they are the story's.
+            if (!ENTITY::IS_ENTITY_A_VEHICLE(e) && (PED::IS_PED_A_PLAYER(e) || e == PLAYER::VI_GET_SECONDARY_PLAYER_PED() ||
+                                                    INTERIOR::GET_INTERIOR_FROM_ENTITY(e) != 0 || PED::IS_PED_USING_ANY_SCENARIO(e, FALSE)))
+                continue;
             if (wanted && isPolice(e)) continue;  // the police after us are ours to keep (and sent to the host)
             // People all go, cars only if driven or occupied: parked ones stay ours (the host does not send its own).
             // GET_ENTITY_POPULATION_TYPE is not GTA V's here (4, 5, 6 and 8 seen on 14/12/2026): the mission flag decides.
@@ -1835,7 +2618,7 @@ void bodyHits(Ped me) {
     bool mine = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(g_body, me, TRUE, FALSE), died;
     int lost = healHit(g_body, died);
     if (lost <= 0) return;
-    if (S.host || mine) {
+    if ((S.host && !inDuel()) || mine) {  // in a duel, only our own hits count
         HitPacket hp{};
         hp.amount = (uint32_t)lost;
         send(&hp, sizeof(hp), PACKET_HIT);
@@ -1866,6 +2649,15 @@ void takeHits(Ped me) {
         }
     }
     if (lost == 0) return;
+    if (inDuel()) {
+        if (g_duel.phase != DUEL_FIGHT || nowMs() < g_duel.shield) return;  // the countdown, or just up again
+        int full = ENTITY::GET_ENTITY_MAX_HEALTH(me, FALSE), downAt = std::max(15, full / 9);  // 20 of 180
+        if (h - lost <= downAt) {  // never a real death: Jason and Lucia would wake up at the hospital
+            duelPoint(me);
+            duelGetUp(me, partnerView());
+            return;
+        }
+    }
     ENTITY::SET_ENTITY_HEALTH(me, h > lost ? h - lost : 0, Entity{}, FALSE, FALSE);
     logf("hit in the partner's game: health %d -> %d", h, ENTITY::GET_ENTITY_HEALTH(me));
 }
@@ -1931,13 +2723,22 @@ void scriptMain() {
                 st.minute = (uint8_t)CLOCK::GET_CLOCK_MINUTES();
                 int wanted = PLAYER::GET_PLAYER_WANTED_LEVEL(me);
                 st.wanted = (uint8_t)(wanted < 0 ? 0 : wanted > 5 ? 5 : wanted);
-                send(&st, sizeof(st), PACKET_STATE);
+                struct { StatePacket s; WeatherState w; } full{st, {}};
+                if (S.host) {  // the weather: the host's, for the guest to take (shareWorld)
+                    alignas(16) uint32_t from[4] = {}, to[4] = {};
+                    alignas(16) float blend[4] = {};
+                    MISC::GET_CURR_WEATHER_STATE(reinterpret_cast<Any>(from), reinterpret_cast<Any>(to), reinterpret_cast<Any>(blend));
+                    full.w.from = from[0] ? from[0] : MISC::GET_PREV_WEATHER_TYPE_HASH_NAME();
+                    full.w.to = to[0] ? to[0] : MISC::GET_NEXT_WEATHER_TYPE_HASH_NAME();
+                    full.w.blend = blend[0] >= 0 && blend[0] <= 1 ? blend[0] : 0;
+                }
+                send(&full, sizeof(full), PACKET_STATE);
                 nextState = t + 250;
             }
             if (held && t >= nextShot && PED::IS_PED_SHOOTING(me)) {
                 // Where it went: along the camera. shortcut: 80 m along the camera, not the point the bullet hit
                 Vector3 cam = CAM::GET_FINAL_RENDERED_CAM_COORD(), r = CAM::GET_GAMEPLAY_CAM_ROT(2);
-                float pitch = r.x * 3.14159265f / 180.f, yaw = r.z * 3.14159265f / 180.f;
+                float pitch = rad(r.x), yaw = rad(r.z);
                 ShotPacket sh{};
                 sh.weapon = held;
                 sh.x = cam.x - std::sin(yaw) * std::cos(pitch) * 80.f;
@@ -1977,6 +2778,10 @@ void scriptMain() {
             }
         }
         View v = partnerView();
+        g_lastFrame = t;
+        pumpOutbox(t);
+        duelTick(me, v, t);
+        heistTick(me, v, t);
         ++frames;
         if (v.late) ++lateFrames;
         if (t >= nextSession) {
@@ -2058,7 +2863,8 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) 
     }
     if (g_consoleOpen) { consoleKey(key); return; }
     if (key == VK_F8 && GetAsyncKeyState(VK_CONTROL) < 0) g_teleportAsked = true;
-    // shortcut: watches F4 only, not a key rebound in ViceMenu.ini or the pad's RB + right
+    if (key == VK_F3 && !wasDownBefore) g_duelKey = g_mods[VK_CONTROL] || g_mods[VK_LCONTROL] || g_mods[VK_RCONTROL] ? 2 : 1;  // duel
+    // Only a notice: ViceMenu 0.9.1 itself asks leonidaAllowsCheats before opening and before any of its hotkeys.
     if (key == VK_F4 && !wasDownBefore && !S.host && !g_cheatsAllowed) showNotification(tr(T_CHEATS_OFF));
 }
 
@@ -2067,6 +2873,8 @@ void onKey(DWORD key, WORD, BYTE, BOOL, BOOL, BOOL wasDownBefore, BOOL isUpNow) 
 // Asked by ViceMenu (our patch in external/vicehook/menu/menu.cpp) before it opens: the host always may, the guest
 // when the host allowed it. shortcut: a courtesy lock, as each player runs their own game; removing the .asi undoes it
 extern "C" __declspec(dllexport) BOOL leonidaAllowsCheats() { return S.host || g_cheatsAllowed; }
+// Asked by ViceMenu (same patch) each frame: while our console is open, the keys typed are ours, not the menu's.
+extern "C" __declspec(dllexport) BOOL solanaTyping() { return g_consoleOpen; }
 
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {

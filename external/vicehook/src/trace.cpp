@@ -30,7 +30,7 @@ struct Slot {
     const NativeInfo* info;  // null when the id is not in the NativeDB
     Handler orig = nullptr;
     void* target = nullptr;
-    bool on = false;
+    std::atomic<bool> on{false};  // traced (game threads read it: the save hold below)
     std::atomic<int64_t> calls{0};
     std::atomic<int> logged{0};
     std::mutex seenLock;
@@ -49,6 +49,19 @@ std::atomic<bool> g_countOnly{false};
 ULONGLONG g_countStart, g_countEnd;
 std::mutex g_fileLock;
 FILE* g_file;
+
+// holdGameSaves: the game scripts' save calls, held while a plugin asks: _QUEUE_SAVEGAME_OPERATION ops 0 and 1
+// (bits 0 and 1) and _0xC558FB942845F764, the free-roam autosave that writes SARC0015 (bit 2; docs/research/
+// player-model.md). Their hooks, made on the first hold, stay on (tracing or untracing them leaves them on); a call
+// held sets its bit and is made again by releaseHeldSaves at the end of the first tick the hold is off.
+constexpr uint64_t kQueueSave = 0x25B9A814D864F969ull, kAutosave = 0xC558FB942845F764ull;
+constexpr uint32_t kAutosaveBit = 4;
+std::atomic<Slot*> g_saveSlot{nullptr}, g_autoSlot{nullptr};
+bool g_saveHooksTried;                  // script thread only: not tried again
+std::atomic<ULONGLONG> g_holdUntil{0};  // GetTickCount64 time the hold lapses
+std::atomic<uint32_t> g_heldOps{0};     // the bits above: a game script asked for that save while held
+ULONGLONG g_refusedSince;               // tick thread: when the game first refused a held save made again
+DWORD g_giveUpMs = 10000;               // after that long it is dropped
 
 void writeLine(const std::string& s) {
     std::lock_guard<std::mutex> lock(g_fileLock);
@@ -162,6 +175,17 @@ void findCheck(Slot* s, const uint64_t* args, int n, const uint64_t* ret) {
 
 void traceEntry(NativeContext* ctx, Slot* s) {
     if (ctx->argc < 0 || t_ours) return s->orig(ctx);
+    bool autosave = s == g_autoSlot.load();
+    if (autosave || s == g_saveSlot.load()) {
+        // the queue's ops above 1 are refused by the game: they go through
+        uint32_t bit = autosave ? kAutosaveBit : ctx->argc >= 1 && ctx->args[0] <= 1 ? 1u << ctx->args[0] : 0;
+        if (bit && GetTickCount64() < g_holdUntil.load()) {
+            g_heldOps.fetch_or(bit);
+            ctx->ret[0] = 1;  // "queued": every script call drops the result anyway
+            return;
+        }
+        if (!s->on) return s->orig(ctx);  // held only, not traced
+    }
     if (!g_find.empty()) {
         uint64_t args[32];
         int n = std::min<int>(ctx->argc, 32);
@@ -357,16 +381,23 @@ std::string traceFindStart(const std::vector<std::string>& values) {
 }
 
 std::string traceStop() {
+    Slot *keep = g_saveSlot.load(), *keepAuto = g_autoSlot.load();  // the save hold's hooks stay on
     if (!g_find.empty()) {
         for (auto& [id, s] : g_slots)
-            if (s->on) MH_QueueDisableHook(s->target), s->on = false;
+            if (s->on) {
+                if (s != keep && s != keepAuto) MH_QueueDisableHook(s->target);
+                s->on = false;
+            }
         MH_ApplyQueued();
         g_find.clear();
         return "find off: " + std::to_string(g_findLines.load()) + " calls logged";
     }
     std::vector<Slot*> on;
     for (auto& [id, s] : g_slots)
-        if (s->on) { MH_QueueDisableHook(s->target); on.push_back(s); }
+        if (s->on) {
+            if (s != keep && s != keepAuto) MH_QueueDisableHook(s->target);
+            on.push_back(s);
+        }
     if (on.empty()) return "nothing is traced";
     MH_ApplyQueued();
     for (auto s : on) s->on = false;
@@ -390,9 +421,81 @@ std::string traceStatus() {
     return n ? "tracing " + std::to_string(n) + " natives into ViceTrace.log" : "nothing is traced";
 }
 
+// The saves a game script asked for while they were held, made now that the hold is off. One the game refuses (a save
+// still being written, saving blocked) is tried again each tick, and dropped after g_giveUpMs: the game's scripts ask
+// again (free roam autosaves at least every 5 minutes).
+void releaseHeldSaves() {
+    uint32_t held = g_heldOps.load();
+    ULONGLONG now = GetTickCount64();
+    if (!held || now < g_holdUntil.load()) return;
+    for (uint32_t bit = 1; bit <= kAutosaveBit; bit <<= 1) {
+        Slot* s = (bit == kAutosaveBit ? g_autoSlot : g_saveSlot).load();
+        if (!(held & bit) || !s) continue;
+        uint64_t args[1] = {bit >> 1}, ret[4] = {};  // op 0 or 1; the autosave takes no argument
+        NativeContext ctx{args, ret, bit == kAutosaveBit ? 0 : 1, 1};
+        s->orig(&ctx);
+        if (!(ret[0] & 0xFF)) continue;
+        g_heldOps.fetch_and(~bit);
+        if (bit == kAutosaveBit) vhLog("saves: the autosave the game asked for is queued");
+        else vhLog("saves: the save the game asked for (op %u) is queued", bit >> 1);
+    }
+    held = g_heldOps.load();
+    if (!held) g_refusedSince = 0;
+    else if (!g_refusedSince) g_refusedSince = now;
+    else if (now - g_refusedSince >= g_giveUpMs) {
+        g_heldOps.fetch_and(~held);
+        g_refusedSince = 0;
+        vhLog("saves: the game refused the held saves (bits %u) for %lu s: dropped", held, g_giveUpMs / 1000);
+    }
+}
+
 void traceTick() {
+    releaseHeldSaves();
     if (!g_countOnly || GetTickCount64() < g_countEnd) return;
     std::string r = traceStop();
     consolePrint(r);
     showNotification("Native count done: see ViceTrace.log");
+}
+
+// One save native's hook, enabled; its slot is published first, so no call meets the hook without the hold knowing it.
+static void hookSave(uint64_t id, const char* name, std::atomic<Slot*>& out) {
+    Slot* s = slotOf(id);
+    out = s;
+    MH_STATUS st = s ? MH_EnableHook(s->target) : MH_UNKNOWN;
+    if (st == MH_OK || st == MH_ERROR_ENABLED) return;
+    out = nullptr;
+    vhLog("saves: %s could not be hooked (%d): those saves can't be held", name, st);
+}
+
+void saveGiveUpForTest(DWORD ms) { g_giveUpMs = ms; }
+
+VH_API uint32_t holdGameSaves(DWORD ms) {
+    if (!g_saveHooksTried) {
+        if (!ms) return 0;  // nothing to release: the hooks are made on the first hold
+        g_saveHooksTried = true;
+        g_holdUntil = GetTickCount64() + ms;  // before the hooks: a call the moment one goes on is held
+        hookSave(kQueueSave, "_QUEUE_SAVEGAME_OPERATION", g_saveSlot);
+        hookSave(kAutosave, "the free-roam autosave _0xC558FB942845F764", g_autoSlot);
+        if (g_saveSlot.load() || g_autoSlot.load()) vhLog("saves: the game's save requests can be held now");
+    }
+    if (!g_saveSlot.load() && !g_autoSlot.load()) return 0xFFFFFFFFu;
+    if (ms) g_refusedSince = 0;
+    g_holdUntil = ms ? GetTickCount64() + ms : 0;
+    return g_heldOps.load();
+}
+
+VH_API void dropHeldSaves(uint32_t bits) {
+    uint32_t was = g_heldOps.fetch_and(~bits) & bits;
+    if (was) vhLog("saves: held saves dropped (bits %u)", was);
+}
+
+VH_API int autosaveRunning() {
+    uint8_t* global = pattern(P_AUTOSAVE_JOB).at;
+    if (!global) return -1;
+    __try {
+        uint8_t* job = *reinterpret_cast<uint8_t* volatile*>(global);
+        return job && *reinterpret_cast<volatile int32_t*>(job + 8) == 1;  // the job's state: 1 queued or running
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
 }

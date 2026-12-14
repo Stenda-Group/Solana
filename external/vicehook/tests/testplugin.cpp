@@ -1,4 +1,4 @@
-// A stand-in plugin for reloadtest: reports the path Windows gives it for itself.
+// A stand-in plugin for reloadtest: reports the path Windows gives it for itself, and counts its ViceHookOnLoad calls.
 #include <windows.h>
 
 static HMODULE g_self;
@@ -10,3 +10,14 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) g_self = module;
     return TRUE;
 }
+
+// Each load is a fresh copy, so onLoadCalls counts that load's calls. With VH_TEST_ONLOAD_FAULT set it faults.
+static int g_onLoads;
+extern "C" __declspec(dllexport) void ViceHookOnLoad() {
+    g_onLoads++;
+    if (GetEnvironmentVariableA("VH_TEST_ONLOAD_FAULT", nullptr, 0)) {
+        int* volatile nowhere = nullptr;
+        *nowhere = 1;
+    }
+}
+extern "C" __declspec(dllexport) int onLoadCalls() { return g_onLoads; }

@@ -727,8 +727,8 @@ const ACTIONS = {
     toast(t('on.testing'));
     const r = await call('connTest', { address }).catch(() => null);
     if (r && !r.ok && !await ask({ title: t('on.testFail'), text: t('on.test_' + r.why), ok: t('on.joinAnyway') })) return;
-    if (r?.ok) toast(t('on.testOk', r.ping), 'ok');
-    if (await act('connect', { settings: onSet(), address, name: d.name || '' })) { page = 'online'; render(false); }
+    if (r?.ok) toast(r.relay ? t('on.testRelay', r.ping) : t('on.testOk', r.ping), 'ok');
+    if (await act('connect', { settings: onSet(), address: r?.relay || address, name: d.name || '' })) { page = 'online'; render(false); }
   },
   // A newer Solana found from the settings comes down behind the splash, as at start; then this window closes.
   selfCheck: async () => {
