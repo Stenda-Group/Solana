@@ -171,7 +171,7 @@ static class SelfTest
                 for (int i = 0; i < 240 && host.Url == null; i++) Thread.Sleep(500);
                 ConnectionTest.Result? through = null;
                 if (host.Url != null)
-                    for (int i = 0; i < 6 && through?.Ok != true; i++)  // a new quick tunnel takes a few seconds to answer everywhere
+                    for (int i = 0; i < 18 && through?.Ok != true; i++)  // a new quick tunnel can take a minute to answer everywhere
                     {
                         try { using var guest = new GuestRelay(host.Url, l => { lock (log) log.Add(l); }); through = ConnectionTest.Run("127.0.0.1", guest.Port, "", _ => { }); }
                         catch (Exception e) { lock (log) log.Add(e.GetType().Name + ": " + e.Message); Thread.Sleep(5000); }

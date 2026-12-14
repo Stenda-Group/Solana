@@ -24,6 +24,7 @@ static class Cloudflared
         log("relay: fetching cloudflared");
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("Solana");
+        Directory.CreateDirectory(AppSettings.AppFolder);
         string part = Exe + ".part";
         using (var src = http.GetStreamAsync(Url).GetAwaiter().GetResult())
         using (var dst = File.Create(part))
@@ -70,13 +71,15 @@ sealed class HostRelay : IDisposable
         {
             string exe = Cloudflared.Ensure(_log);
             if (_stop.IsCancellationRequested) return;
-            var psi = new ProcessStartInfo(exe, $"tunnel --no-autoupdate --url http://localhost:{port}")
+            // HttpListener answers 400 to any Host but its prefix's: the tunnel says "localhost", not its own name.
+            var psi = new ProcessStartInfo(exe, $"tunnel --no-autoupdate --http-host-header localhost --url http://localhost:{port}")
             { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true, RedirectStandardOutput = true };
             _tunnel = Process.Start(psi);
             if (_tunnel == null) return;
             void Read(string? line)
             {
                 if (line == null || Url != null) return;
+                if (line.Contains(" ERR ")) _log("relay: cloudflared: " + line[(line.IndexOf(" ERR ") + 5)..].Trim());
                 var m = Address.Match(line);
                 if (m.Success) { Url = m.Value; _log("relay: tunnel ready"); }
             }
