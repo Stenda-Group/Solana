@@ -19,6 +19,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <algorithm>
 #include <unordered_map>
 #include <vector>
 
@@ -1031,6 +1032,13 @@ void partnerCarMade(SpawnJob& j) {
     // The driver's door stays shut: a player opening it would pull the partner's body out of the seat.
     VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(c, 0, 2);
     g_carLookVersion = 0;  // its parts go on again (applyLooks)
+    // Only its owner's game says what happens to it. Here it is a copy, pushed about by steer() among our own traffic,
+    // which is not quite where theirs is: it took hits that never were, burned and blew up with both players in it
+    // while the real one drove on (14/12/2026). As ViceMenu's vehicle god mode does it.
+    // shortcut: our own shots at the partner's car no longer hurt it; upgrade by sending them as PACKET_SHOT hits.
+    ENTITY::SET_ENTITY_INVINCIBLE(c, TRUE);
+    VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(c, FALSE);
+    VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(c, FALSE);
     logf("partner vehicle created (model 0x%016llX)", (unsigned long long)j.model);
 }
 
@@ -1053,6 +1061,7 @@ void drive(const View& v, const Vector3& pos) {
         g_seated = true;
     }
     if ((v.flags & POSE_WRECKED) && !g_carWrecked) {  // blew up in their game
+        ENTITY::SET_ENTITY_INVINCIBLE(g_car, FALSE);
         VEHICLE::EXPLODE_VEHICLE(g_car, TRUE, FALSE, Entity{});
         g_carWrecked = true;
         logf("the partner's vehicle blew up");
@@ -2335,8 +2344,7 @@ int healHit(Entity e, bool& died) {
 // its own town back; sharing two distant places would need a server simulating both
 const float WORLD_RANGE = 120.f;   // host: what is sent, around the guest
 const float WORLD_SHARED = 160.f;  // guest: closer than this to the host, the host's people replace ours
-const float WORLD_PARKED = 70.f;   // host: parked cars sent, around the guest
-const int WORLD_MAX = 120;         // records in one round of the list
+const int WORLD_MAX = 160;         // records in one round of the list (parked cars only every fifth round)
 const double WORLD_DELAY_MS = 150; // copies are shown this late, so that two lists frame the moment shown
 
 
@@ -2367,6 +2375,9 @@ int nearby(Ped me, bool vehicles, Entity* out, int cap) {
 }
 
 // ---- host ------------------------------------------------------------------
+// What happened to the shared world since the last "world:" line of the log (worldReport).
+int g_dMade = 0, g_dDropped = 0, g_dRefused = 0, g_dRemoved = 0, g_dLooks = 0, g_dListed = 0, g_dParked = 0, g_dLooksSent = 0;
+
 struct Tracked {
     Entity e;
     uint16_t id;
@@ -2422,9 +2433,23 @@ void sendWorld(Ped me, const View& v, bool policeOnly) {
     Vehicle mine = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
     Ped aboard[9];
     for (int st = -1; st < 8; ++st) aboard[st + 1] = mine.valid() ? VEHICLE::GET_PED_IN_VEHICLE_SEAT(mine, st) : Ped{};
-    for (int i = 0; i < n && count < WORLD_MAX; ++i) {
-        Entity e = found[i];
-        if (e == me || e == g_body || e == g_car || !ENTITY::DOES_ENTITY_EXIST(e)) continue;
+    // Nearest to the guest first: when the list is full, what is cut is the farthest, and the same from one round to
+    // the next (cut in the game's own order, a car near the guest came and went: it popped in and out).
+    static int round = 0;
+    bool withParked = !policeOnly && ++round % 5 == 0;  // parked cars do not move: twice a second is enough
+    struct Near { Entity e; float d2; };
+    static std::vector<Near> order;
+    order.clear();
+    for (int i = 0; i < n; ++i) {
+        if (!found[i].valid() || !ENTITY::DOES_ENTITY_EXIST(found[i])) continue;
+        order.push_back({found[i], dist2(ENTITY::GET_ENTITY_COORDS(found[i], FALSE), v.x, v.y)});
+    }
+    std::sort(order.begin(), order.end(), [](const Near& a, const Near& b) { return a.d2 < b.d2; });
+    int parkedSent = 0;
+    for (size_t i = 0; i < order.size() && count < WORLD_MAX; ++i) {
+        Entity e = order[i].e;
+        if (e == me || e == g_body || e == g_car) continue;
+        if (order[i].d2 > WORLD_RANGE * WORLD_RANGE) break;  // sorted: the rest is farther
         if (mine.valid() && (e == mine || std::find(aboard, aboard + 9, e) != aboard + 9)) continue;
         if (isCopy(e) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(e)) continue;  // the story's and ours: each game its own
         if (policeOnly && !isPolice(e)) continue;
@@ -2433,10 +2458,11 @@ void sendWorld(Ped me, const View& v, bool policeOnly) {
         // 14/12/2026). One the guest takes is handed over (HIT_TAKEN) and leaves the host's street.
         bool parked = isVeh && !VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0 &&
                       ENTITY::GET_ENTITY_SPEED(e) < 1.0f;
-        if (parked && (policeOnly || e == PLAYER::GET_PLAYERS_LAST_VEHICLE())) continue;  // the host's own car stays its own
+        if (parked && (!withParked || e == PLAYER::GET_PLAYERS_LAST_VEHICLE())) continue;  // the host's own car stays its own
+        // People indoors stay each game's own (shop staff, the heists): sent, the guest had two clerks in one shop.
+        if (!isVeh && !policeOnly && INTERIOR::GET_INTERIOR_FROM_ENTITY(e) != 0) continue;
         Vector3 p = ENTITY::GET_ENTITY_COORDS(e, FALSE);
-        float range = parked ? WORLD_PARKED : WORLD_RANGE;
-        if (dist2(p, v.x, v.y) > range * range) continue;
+        if (parked) ++parkedSent;
         WorldEntity& r = recs[count];
         r = WorldEntity{};
         r.id = worldId(e, t);
@@ -2474,6 +2500,8 @@ void sendWorld(Ped me, const View& v, bool policeOnly) {
     // Forget what has not been seen for 10 s: its id is not reused, so a late hit finds nothing rather than another.
     for (size_t i = 0; i < g_tracked.size();)
         if (t - g_tracked[i].seen > 10000) g_tracked.erase(g_tracked.begin() + i); else ++i;
+    g_dListed = count;
+    if (withParked) g_dParked = parkedSent;
     int parts = (count + WORLD_PER_PACKET - 1) / WORLD_PER_PACKET;
     if (parts == 0) parts = 1;  // an empty list still says "nothing around you"
     for (int part = 0; part < parts; ++part) {
@@ -2767,7 +2795,9 @@ void guestWorld(Ped me, const View& v) {
         offset = g_worldOffset, last = g_lastWorld;
     }
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
-    bool on = v.posed && t - last < 1500 && std::sqrt(dist2(at, v.x, v.y)) < WORLD_SHARED;
+    // Once shared, it stays so through a hitch: off only 30 m further, or after 8 s without a list.
+    float apart = std::sqrt(dist2(at, v.x, v.y));
+    bool on = g_worldOn ? v.posed && t - last < 8000 && apart < WORLD_SHARED + 30.f : v.posed && t - last < 1500 && apart < WORLD_SHARED;
     if (on != g_worldOn) {
         g_worldOn = on;
         // The *_THIS_FRAME multipliers below last one engine frame, and the script runs at ~20 a second: our town
@@ -2798,19 +2828,18 @@ void guestWorld(Ped me, const View& v) {
             if (e == me || e == mine || e == g_body || e == g_car || isCopy(e) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(e)) continue;
             // Never the other hero, nor shopkeepers and people at work (an interior, a scenario): they are the story's.
             if (!ENTITY::IS_ENTITY_A_VEHICLE(e) && (PED::IS_PED_A_PLAYER(e) || e == PLAYER::VI_GET_SECONDARY_PLAYER_PED() ||
-                                                    INTERIOR::GET_INTERIOR_FROM_ENTITY(e) != 0 || PED::IS_PED_USING_ANY_SCENARIO(e, FALSE)))
-                continue;
+                                                    INTERIOR::GET_INTERIOR_FROM_ENTITY(e) != 0))
+                continue;  // people outdoors at a scenario go too: the host sends its own, and the guest had both
             if (wanted && isPolice(e)) continue;  // the police after us are ours to keep (and sent to the host)
             // People and cars all go, parked ones within the host's parked range (it sends its own) but our own last car.
             // GET_ENTITY_POPULATION_TYPE is not GTA V's here (4, 5, 6 and 8 seen on 14/12/2026): the mission flag decides.
             if (ENTITY::IS_ENTITY_A_VEHICLE(e)) {
-                bool parked = !VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0;
-                if (parked && (e == PLAYER::GET_PLAYERS_LAST_VEHICLE() || dist2(ENTITY::GET_ENTITY_COORDS(e, FALSE), at.x, at.y) > (WORLD_PARKED - 10.f) * (WORLD_PARKED - 10.f)))
-                    continue;
+                if (e == PLAYER::GET_PLAYERS_LAST_VEHICLE()) continue;  // the car we came in, or took from the host
             } else if (mine.valid() && PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) && PED::GET_VEHICLE_PED_IS_USING(e, FALSE) == mine) {
                 continue;  // someone in our own car
             }
             removeEntity(e);
+            ++g_dRemoved;
         }
     }
     updateCopies(me, t, in, times, offset);
@@ -2824,7 +2853,7 @@ void collectSpawns(double t) {
         if (j.id == JOB_PARTNER_CAR) { partnerCarMade(j); continue; }
         Copy* c = copyOf(j.id);
         if (c && !spawnQueued(j.id)) c->pending = false;
-        if (!j.ok) { if (c) c->seen = 0; continue; }  // dropped; the next list brings it back
+        if (!j.ok) { ++g_dRefused; if (c) c->seen = 0; continue; }  // dropped; the next list brings it back
         if (!c || c->taken || c->e.valid() || c->model != j.model) { removeEntity(j.e); continue; }
         c->e = j.e;
         c->downAt = 0;
@@ -2834,6 +2863,7 @@ void collectSpawns(double t) {
         if (!c->e.valid()) continue;
         ENTITY::SET_ENTITY_ALPHA(c->e, 40, FALSE);
         c->fadeFrom = t;
+        ++g_dMade;
         c->lookVersion = 0;
     }
 }
@@ -2850,6 +2880,7 @@ void sendLook(uint16_t id, Vehicle car) {
     p.id = id;
     p.count = (uint8_t)std::min(n, LOOK_MAX);
     send(&p, 4 + 4 * p.count, PACKET_LOOK);
+    ++g_dLooksSent;
 }
 
 void lookTick(Ped me, double t) {
@@ -2886,18 +2917,47 @@ void applyLooks() {
     if (g_car.valid() && latest(LOOK_MY_CAR, parts, version) && version != g_carLookVersion) {
         for (uint32_t part : parts) addVehiclePart(g_car, part);
         g_carLookVersion = version;
+        ++g_dLooks;
         return;
     }
     for (Copy& c : g_copies) {
         if (c.kind != WORLD_VEHICLE || !c.e.valid() || c.dead || !latest(c.id, parts, version) || version == c.lookVersion) continue;
         for (uint32_t part : parts) addVehiclePart(c.e, part);
         c.lookVersion = version;
+        ++g_dLooks;
         return;
     }
 }
 
+// A line every 10 s while a world is shared: what the report of a game (net_report.php) needs to tell why two screens
+// differ, without anyone watching the game.
+void worldReport(double t) {
+    static double next = 0;
+    if (t < next) return;
+    next = t + 10000;
+    if (S.host) {
+        if (g_dListed || g_dLooksSent)
+            logf("world: %d listed for the partner (%d parked), %d looks sent, %d copies of theirs", g_dListed, g_dParked, g_dLooksSent, (int)g_copies.size());
+        g_dListed = 0;
+    } else if (g_worldOn) {
+        int waiting = 0, cars = 0;
+        for (const Copy& c : g_copies) {
+            if (!c.e.valid()) ++waiting;
+            if (c.kind == WORLD_VEHICLE) ++cars;
+        }
+        logf("world: %d copies (%d vehicles, %d not made yet), +%d made, -%d dropped, %d refused by the game, %d of ours removed, %d looks put on",
+             (int)g_copies.size(), cars, waiting, g_dMade, g_dDropped, g_dRefused, g_dRemoved, g_dLooks);
+    }
+    g_dMade = g_dDropped = g_dRefused = g_dRemoved = g_dLooks = g_dLooksSent = 0;
+}
+
 // The partner's list into our copies: the host's people and traffic for the guest, the guest's police for the host.
 void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const std::vector<uint32_t>& times, double offset) {
+    double lastList;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        lastList = g_lastWorld;
+    }
     for (size_t i = 0; i < in.size(); ++i) {
         const WorldEntity& r = in[i];
         if (std::find(g_takenIds.begin(), g_takenIds.end(), r.id) != g_takenIds.end()) continue;  // ours now (the host's ids are never reused)
@@ -2923,14 +2983,17 @@ void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const st
     for (size_t i = 0; i < g_copies.size();) {
         Copy& c = g_copies[i];
         if (c.taken) { g_copies.erase(g_copies.begin() + i); continue; }  // ours now: forgotten, not deleted
-        if (t - c.seen > 1000) { dropCopy(c); g_copies.erase(g_copies.begin() + i); continue; }  // gone from the host's list
+        // Gone from the partner's lists for 1.5 s of lists (parked cars come every 500 ms), or no list at all for 8 s.
+        // Not "unseen for 1 s": a one-second hitch of the host's game dropped every copy at once (14/12/2026).
+        if (lastList - c.seen > 1500 || t - c.seen > 8000) { dropCopy(c); ++g_dDropped; g_copies.erase(g_copies.begin() + i); continue; }
         ++i;
         CopySnap s;
         if (!copyPose(c, target, s)) continue;
         if (c.e.valid() && !ENTITY::DOES_ENTITY_EXIST(c.e)) c.e = Entity{};
         if (!c.e.valid()) {
-            // Two at a time with the spawner: each takes a few frames, and the nearest come first by the host's order.
-            if (c.pending || (c.flags & WORLD_DEAD) || g_spawnTodo.size() + g_spawnBusy >= 2) continue;
+            // Four at a time with the three spawners: each takes a few frames, and the nearest come first (the host's
+            // order). One at a time left a guest driving with 4 to 20 copies where 40 to 60 stood (14/12/2026).
+            if (c.pending || (c.flags & WORLD_DEAD) || g_spawnTodo.size() + g_spawnBusy >= 4) continue;
             if (c.vehicle && !(copyOf(c.vehicle) && copyOf(c.vehicle)->e.valid())) continue;  // its car first
             Vector3 pos;
             pos.x = s.x; pos.y = s.y; pos.z = s.z;
@@ -3191,6 +3254,7 @@ void scriptMain() {
         collectSpawns(t);
         lookTick(me, t);
         applyLooks();
+        worldReport(t);
         if (S.host) {
             if (v.posed && t >= nextWorld) { sendWorld(me, v, false); nextWorld = t + 100; }
             hostCopies(me);
@@ -3289,7 +3353,7 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
             logf("network closed: SolanaOnline will talk to nobody");
         }
         scriptRegister(module, scriptMain);
-        scriptRegister(module, spawnerMain);  // the waiting for models, apart (spawnerMain)
+        for (int i = 0; i < 3; ++i) scriptRegister(module, spawnerMain);  // the waiting for models, apart (spawnerMain)
         keyboardHandlerRegister(onKey);
     } else if (reason == DLL_PROCESS_DETACH) {
         keyboardHandlerUnregister(onKey);
