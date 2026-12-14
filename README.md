@@ -20,20 +20,26 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
   <img src="docs/home.png" alt="Solana's home page" width="92%">
 </p>
 
-## What it does
+## A quick tour
+
+<p align="center">
+  <img src="docs/tabs.gif" alt="Solana's tabs: home, ports, multiplayer, friends, saves, settings" width="92%">
+</p>
 
 | | |
 |---|---|
 | ▶️ **Play** | Finds the ports already on your PC and starts the one you choose. |
 | 📦 **Install and update** | Downloads a port in one click and keeps it up to date. |
 | 🎯 **Made for your PC** | Reads your graphics card and tells you which ports suit it. |
-| 🌐 **Multiplayer** | Host or join a two-player co-op game: friends' games, public games, favourites. |
+| 🌐 **Multiplayer** | Two-player co-op: host a game or join a friend's, with no port to open. |
 | 👥 **Friends** | Sign in with Discord or a Solana account, add friends, see who is playing and on which port. |
-| 💾 **Saves** | The same saves on every port: the most recent one wins. |
-| 🎛️ **Settings** | Each port's own settings, graphics, controls and mods. |
-| 🔄 **Always current** | Solana updates itself when you open it. |
+| 💾 **Saves** | The same saves on every port, with each save's progress at a glance. |
+| 🎛️ **Settings** | Each port's own settings, graphics, controls and mods, in one place. |
+| 🔄 **Always current** | Solana updates itself when you open it, or when you ask from its settings. |
 
 ## Ports
+
+<p align="center"><img src="docs/ports.png" alt="The Ports tab" width="92%"></p>
 
 | Port | In short | Multiplayer |
 |---|---|---|
@@ -45,6 +51,43 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
 
 Solana tells you, for each port, whether it works with your card. *New*: multiplayer has just been opened on
 these ports and is still being tried out.
+
+## Multiplayer
+
+<p align="center"><img src="docs/multiplayer.png" alt="The Multiplayer tab" width="92%"></p>
+
+- **Host or join.** Host a game seen by your friends, by everyone or by no one, or join one from your friends'
+  list, the public list, your local network, your favourites or your history — or simply type the host's address.
+- **No port to open.** The two games meet through Solana's server and open the way themselves, whatever the
+  routers in between. *Open to the internet* and game VPNs such as Radmin VPN work too.
+- **Tested before you play.** Joining first checks that the host's game answers from your PC, and tells you why
+  if it does not, before the game starts.
+- **Both players on the same save.** Every multiplayer game starts on Solana's reference save, a 100 % game,
+  for the host and for the guest alike. It is played in a folder of its own: your own saves are never touched.
+- **Your player.** Pick your character (Lucia, Jason or a passer-by) and the colour of your name. The ViceMenu
+  cheat menu is optional, and the host decides whether the guest may open it.
+- **Something went wrong?** *Send my logs* sends Solana's logs to its team, so a failed game can be understood
+  without exchanging files.
+
+## Saves
+
+<p align="center"><img src="docs/saves.png" alt="The Saves tab" width="92%"></p>
+
+- **The same saves on every port.** Before a port starts it receives the newer saves of the others; when the
+  game closes, the others receive its own. A replaced save is kept aside, never lost.
+- **See where you are.** Each save shows its title, date, time played and story and whole-game progress.
+- **Profiles.** Keep several sets of saves (one per playthrough, say) and choose which one a port starts on.
+- **Import and copy.** Bring in a save from a file, or copy a whole profile from another port.
+
+## Settings for each port
+
+<p align="center"><img src="docs/graphics.png" alt="A port's graphics settings" width="92%"></p>
+
+- **Graphics.** Frame generation (DLSS through NGX or Streamline, MFG Unlocker, XeSS where supported), advice for
+  your card, and every setting the port offers, described by the port itself and searchable.
+- **Controls.** Rebind any key or mouse button, add a second one, or remove it.
+- **Mods.** Add, switch off and remove `.dll` and `.asi` mods.
+- **Launch.** Game folder, Xbox Series X or S preset, intro videos, ultrawide, data profile.
 
 ## Get started
 
