@@ -319,7 +319,9 @@ sealed partial class Bridge
         if (token.Length == 0) throw new AppError("api_auth");
         PortInfo? port;
         lock (_lock) port = _sessionPort ?? Selected();
-        var logs = new JsonObject { ["solana"] = Tail(LogFile, 60000) };
+        // Solana's log carries the game's own lines (VODKA's GPU figures, every 5 s): left out, or 60 KB held 2 minutes.
+        string solana = string.Join('\n', Tail(LogFile, 1_500_000).Split('\n').Where(l => !l.Contains("larp_gpu") && !l.Contains("vodka::hooks")));
+        var logs = new JsonObject { ["solana"] = solana.Length > 60000 ? solana[^60000..] : solana };
         if (port != null)
         {
             logs["multiplayer"] = Tail(OnlineMod.LogFile(port), 60000);

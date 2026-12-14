@@ -601,6 +601,7 @@ DWORD WINAPI receiveThread(LPVOID) {
         } else if (h.type == PACKET_HIT && n >= (int)(sizeof(PacketHeader) + sizeof(HitPacket))) {
             HitPacket p;
             memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
+            if (p.reserved == HIT_TAKEN && S.host && p.target != 0 && p.target != HIT_YOUR_CAR) { queueWorldHit(p); continue; }
             if (p.amount == 0 || p.amount > 1000) continue;
             ++g_peer.hitsIn;
             if (p.target == 0 || p.target == HIT_YOUR_CAR) { if (g_peer.hits.size() < 16) g_peer.hits.push_back(p); }
@@ -2264,7 +2265,8 @@ int healHit(Entity e, bool& died) {
 // its own town back; sharing two distant places would need a server simulating both
 const float WORLD_RANGE = 120.f;   // host: what is sent, around the guest
 const float WORLD_SHARED = 160.f;  // guest: closer than this to the host, the host's people replace ours
-const int WORLD_MAX = 90;          // records in one round of the list
+const float WORLD_PARKED = 70.f;   // host: parked cars sent, around the guest
+const int WORLD_MAX = 120;         // records in one round of the list
 const double WORLD_DELAY_MS = 150; // copies are shown this late, so that two lists frame the moment shown
 
 
@@ -2356,11 +2358,14 @@ void sendWorld(Ped me, const View& v, bool policeOnly) {
         if (isCopy(e) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(e)) continue;  // the story's and ours: each game its own
         if (policeOnly && !isPolice(e)) continue;
         bool isVeh = ENTITY::IS_ENTITY_A_VEHICLE(e);
-        // A parked car stays each game's own, so that the guest can take one: only what is driven or occupied goes.
-        if (isVeh && !VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0 &&
-            ENTITY::GET_ENTITY_SPEED(e) < 1.0f) continue;
+        // Parked cars go too, nearer (each game parked its own: the guest drove into cars the host could not see,
+        // 14/12/2026). One the guest takes is handed over (HIT_TAKEN) and leaves the host's street.
+        bool parked = isVeh && !VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0 &&
+                      ENTITY::GET_ENTITY_SPEED(e) < 1.0f;
+        if (parked && (policeOnly || e == PLAYER::GET_PLAYERS_LAST_VEHICLE())) continue;  // the host's own car stays its own
         Vector3 p = ENTITY::GET_ENTITY_COORDS(e, FALSE);
-        if (dist2(p, v.x, v.y) > WORLD_RANGE * WORLD_RANGE) continue;
+        float range = parked ? WORLD_PARKED : WORLD_RANGE;
+        if (dist2(p, v.x, v.y) > range * range) continue;
         WorldEntity& r = recs[count];
         r = WorldEntity{};
         r.id = worldId(e, t);
@@ -2424,6 +2429,14 @@ void applyWorldHits() {
         for (const Tracked& k : g_tracked) {
             if (k.id != hp.target) continue;
             if (!ENTITY::DOES_ENTITY_EXIST(k.e)) break;
+            if (hp.reserved == HIT_TAKEN) {  // the guest drives off in it: theirs now, our copy of it comes from their pose
+                if (ENTITY::IS_ENTITY_A_VEHICLE(k.e) && !VEHICLE::GET_PED_IN_VEHICLE_SEAT(k.e, -1).valid()) {
+                    Entity gone = k.e;
+                    removeEntity(gone);
+                    logf("the partner took one of our parked cars (#%u)", hp.target);
+                }
+                break;
+            }
             if (ENTITY::IS_ENTITY_A_VEHICLE(k.e)) { damageVehicle(k.e, (int)hp.amount, g_body); break; }
             if (!ENTITY::IS_ENTITY_A_PED(k.e) || PED::IS_PED_DEAD_OR_DYING(k.e, TRUE)) break;
             int h = ENTITY::GET_ENTITY_HEALTH(k.e);
@@ -2456,7 +2469,7 @@ struct Copy {
     std::deque<CopySnap> snaps;
     // the fiber's side
     Entity e;
-    bool dead = false, walking = false, seated = false, siren = false;
+    bool dead = false, walking = false, seated = false, siren = false, taken = false;
     uint32_t armed = 0;
     float vx = 0, vy = 0;
     double nextTask = 0, nextShot = 0, downAt = 0;
@@ -2466,6 +2479,7 @@ struct Copy {
     Walk walk;        // a person's legs
 };
 std::vector<Copy> g_copies;   // the fiber's own list
+std::vector<uint16_t> g_takenIds;  // the host's cars we drove off in: their copies are ours, never made again
 std::vector<WorldEntity> g_worldIn;  // received, for the fiber (under g_peerLock)
 std::vector<uint32_t> g_worldInTimes;  // each record's list time (host clock)
 double g_worldOffset = 1e18;  // local clock - host clock, the fastest list's
@@ -2553,6 +2567,16 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
     pos.x = s.x; pos.y = s.y; pos.z = s.z;
     if (c.kind == WORLD_VEHICLE) {
         if (c.dead) return;
+        if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(c.e, -1) == me) {  // we drive off in it: ours now, and gone from the host's street
+            HitPacket hp{};
+            hp.target = c.id;
+            hp.reserved = HIT_TAKEN;
+            for (int k = 0; k < 3; ++k) send(&hp, sizeof(hp), PACKET_HIT);  // shortcut: sent three times, not acknowledged
+            c.taken = true;
+            g_takenIds.push_back(c.id);
+            logf("we took one of the host's cars (#%u)", c.id);
+            return;
+        }
         steer(c.e, c.steer, pos, s.pitch, s.roll, s.heading, s.vx, s.vy, s.vz, t);
         bool siren = (c.flags & WORLD_SIREN) != 0;
         if (siren != c.siren) {
@@ -2703,10 +2727,12 @@ void guestWorld(Ped me, const View& v) {
                                                     INTERIOR::GET_INTERIOR_FROM_ENTITY(e) != 0 || PED::IS_PED_USING_ANY_SCENARIO(e, FALSE)))
                 continue;
             if (wanted && isPolice(e)) continue;  // the police after us are ours to keep (and sent to the host)
-            // People all go, cars only if driven or occupied: parked ones stay ours (the host does not send its own).
+            // People and cars all go, parked ones within the host's parked range (it sends its own) but our own last car.
             // GET_ENTITY_POPULATION_TYPE is not GTA V's here (4, 5, 6 and 8 seen on 14/12/2026): the mission flag decides.
             if (ENTITY::IS_ENTITY_A_VEHICLE(e)) {
-                if (!VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0) continue;
+                bool parked = !VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0;
+                if (parked && (e == PLAYER::GET_PLAYERS_LAST_VEHICLE() || dist2(ENTITY::GET_ENTITY_COORDS(e, FALSE), at.x, at.y) > (WORLD_PARKED - 10.f) * (WORLD_PARKED - 10.f)))
+                    continue;
             } else if (mine.valid() && PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) && PED::GET_VEHICLE_PED_IS_USING(e, FALSE) == mine) {
                 continue;  // someone in our own car
             }
@@ -2720,6 +2746,7 @@ void guestWorld(Ped me, const View& v) {
 void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const std::vector<uint32_t>& times, double offset) {
     for (size_t i = 0; i < in.size(); ++i) {
         const WorldEntity& r = in[i];
+        if (std::find(g_takenIds.begin(), g_takenIds.end(), r.id) != g_takenIds.end()) continue;  // ours now (the host's ids are never reused)
         Copy* c = copyOf(r.id);
         if (c && c->model != r.model) { dropCopy(*c); c->model = r.model; c->snaps.clear(); c->dead = c->walking = c->seated = false; c->armed = 0; }
         if (!c) {
@@ -2742,6 +2769,7 @@ void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const st
     int made = 0;
     for (size_t i = 0; i < g_copies.size();) {
         Copy& c = g_copies[i];
+        if (c.taken) { g_copies.erase(g_copies.begin() + i); continue; }  // ours now: forgotten, not deleted
         if (t - c.seen > 1000) { dropCopy(c); g_copies.erase(g_copies.begin() + i); continue; }  // gone from the host's list
         ++i;
         CopySnap s;
@@ -2874,11 +2902,40 @@ void scriptMain() {
         double t = nowMs();
         Ped me = PLAYER::PLAYER_PED_ID();
         Vector3 p = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+        // Nothing of the partner until the game is really in play (no loading screen, screen faded in, for 5 s):
+        // making the host's people and deleting ours while the guest's game still loaded dropped it to 2 images a
+        // second and left it on a black screen (14/12/2026). Once in play, it stays so (a death fades out too).
+        // 90 s at most, in case these two natives answer otherwise in this build.
+        static double inPlaySince = -1, scriptStart = t;
+        static bool ready = false;
+        if (!ready) {
+            bool inPlay = !DLC::GET_IS_LOADING_SCREEN_ACTIVE() && CAM::IS_SCREEN_FADED_IN();
+            if (!inPlay) inPlaySince = -1;
+            else if (inPlaySince < 0) inPlaySince = t;
+            if ((inPlaySince >= 0 && t - inPlaySince > 5000) || t - scriptStart > 90000) {
+                ready = true;
+                logf("the game is in play after %.0f s: the partner comes in", (t - scriptStart) / 1000);
+            } else {
+                if (g_sock != INVALID_SOCKET && t >= nextHello) {  // the partner knows we are coming
+                    HelloPacket h{};
+                    strncpy(h.name, S.name.c_str(), NAME_MAX - 1);
+                    h.model = S.model;
+                    h.color = S.color;
+                    send(&h, sizeof(h), PACKET_HELLO);
+                    nextHello = t + 1000;
+                }
+                WAIT(0);
+                continue;
+            }
+        }
         if (g_sock != INVALID_SOCKET) {
             if (t >= nextHello) {
                 HelloPacket h{};
                 strncpy(h.name, S.name.c_str(), NAME_MAX - 1);
-                h.model = S.model;
+                // The character really played, so that each is seen as they see themselves: the one chosen in the
+                // settings showed a guest playing Jason as Lucia (14/12/2026). A switch of hero follows within a second.
+                uint64_t played = modelOf(me);
+                h.model = played ? played : S.model;
                 h.color = S.color;
                 send(&h, sizeof(h), PACKET_HELLO);
                 nextHello = t + 1000;

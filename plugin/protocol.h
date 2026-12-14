@@ -106,6 +106,7 @@ struct HitPacket {
     uint16_t reserved;
 };
 constexpr uint16_t HIT_YOUR_CAR = 0xFFFF;
+constexpr uint16_t HIT_TAKEN = 1;  // in reserved, amount 0: the guest drives off in this copied parked car; the host removes its own
 constexpr int WORLD_PER_PACKET = 20;  // 8 + 8 + 20 x 56 = 1136 bytes: under the 1200 a VPN tunnel carries whole
 struct WorldHeader {
     uint32_t timeMs;      // host's clock
