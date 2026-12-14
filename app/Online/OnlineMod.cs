@@ -104,6 +104,23 @@ static class OnlineMod
         WriteIni(port, s, name, language);
     }
 
+    // SolanaPresence.asi, which tells the Discord card the hero played, with the ViceHook.dll it needs: put in
+    // before each game while the card is on, stepped aside when it is off.
+    public static void PresenceMod(PortInfo port, bool on)
+    {
+        string mods = Ports.ModsDir(port), asi = Path.Combine(mods, "SolanaPresence.asi");
+        if (!on) { SwitchOff(asi); return; }
+        Directory.CreateDirectory(mods);
+        var asm = Assembly.GetExecutingAssembly();
+        foreach (var f in new[] { "ViceHook.dll", "SolanaPresence.asi" })
+        {
+            using (var src = asm.GetManifestResourceStream("mods/" + f) ?? throw new AppError("missing_file", f))
+            using (var dst = File.Create(Path.Combine(mods, f)))
+                src.CopyTo(dst);
+        }
+        File.Delete(asi + Off);
+    }
+
     // A solo game: only the multiplayer plugin steps aside, what it shares with other mods stays.
     public static void Rest(PortInfo port)
     {

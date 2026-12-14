@@ -88,6 +88,7 @@ sealed partial class Bridge
                     if (m["language"]?.GetValue<string>() is { } language) _s.Language = language;
                     if (m["autoUpdate"] is { } a) _s.AutoUpdate = a.GetValue<bool>();
                     if (m["syncSaves"] is { } sync) _s.SyncSaves = sync.GetValue<bool>();
+                    if (m["discordPresence"] is { } card) _s.DiscordPresence = card.GetValue<bool>();
                     if (Selected() is { } current)
                     {
                         var prefs = _s.For(current.Folder);
@@ -484,6 +485,10 @@ sealed partial class Bridge
         string profile = prefs.Profile;
         Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {(coop ? Game.CoopFolder : profile)}");
         if (!coop) SyncSaves(port, profile, pull: true);
+        try { OnlineMod.PresenceMod(port, prefs.Mods && _s.DiscordPresence); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log("Discord card: " + e.Message); }  // the game starts anyway
+        lock (_lock) _played = (port, Ports.TitleDir(coop ? Game.CoopDir(port) : Ports.DataDir(port, profile)), DateTime.UtcNow);
+        _presenceTimer ??= new System.Threading.Timer(_ => PresenceTick(), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5));
         try
         {
             _game = Game.Start(port, prefs, Log, code =>
@@ -496,6 +501,31 @@ sealed partial class Bridge
             });
         }
         catch { RejoinSaves(port); if (coop) DropBorrowed(port); throw; }  // the game did not start: all comes back at once
+    }
+
+    // The Discord card (Presence): every 5 s, what the game Solana started is at; cleared once it has stopped.
+    (PortInfo port, string? title, DateTime start)? _played;
+    System.Threading.Timer? _presenceTimer;
+    readonly Presence _presence = new();
+    readonly object _presenceLock = new();
+
+    void PresenceTick()
+    {
+        if (!Monitor.TryEnter(_presenceLock)) return;
+        try
+        {
+            (PortInfo port, string? title, DateTime start)? played;
+            bool on;
+            string language;
+            lock (_lock) { played = _played; on = _s.DiscordPresence; language = _s.Language; }
+            if (language.Length == 0) language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
+            Presence.Card? card = null;
+            if (on && played is { } p && Running())
+                card = new(Presence.Details(language, Presence.Chapter(p.title), Presence.Hero(p.port, p.start)), Presence.State(p.port),
+                           new DateTimeOffset(p.start).ToUnixTimeSeconds());
+            if (_presence.Show(card)) Log($"Discord: {card!.Details} · {card.State}");
+        }
+        finally { Monitor.Exit(_presenceLock); }
     }
 
     // Every multiplayer game, host and guest alike, starts on the same save: Solana's reference save, a 100 % game
@@ -822,7 +852,7 @@ sealed partial class Bridge
         return new
         {
             version = Version, language = _s.Language, scanned = _scanned, running = Running(),
-            autoUpdate = _s.AutoUpdate, syncSaves = _s.SyncSaves, installFolder = _s.InstallFolder,
+            autoUpdate = _s.AutoUpdate, syncSaves = _s.SyncSaves, discordPresence = _s.DiscordPresence, installFolder = _s.InstallFolder,
             ports = _ports.Select(p => new
             {
                 folder = p.Folder, kind = p.Kind, version = p.Version, script = p.Script, id = p.Def.Id,

@@ -15,4 +15,5 @@ if ($LASTEXITCODE -ne 0) { throw 'build of the plugin failed' }
 & "$build\rendezvous_test.exe"
 if ($LASTEXITCODE -ne 0) { throw 'rendezvous self-check failed' }
 Copy-Item "$build\SolanaOnline.asi" (Join-Path $root 'mods') -Force
+Copy-Item "$build\SolanaPresence.asi" (Join-Path $root 'mods') -Force
 Write-Host "Done: $root\mods\SolanaOnline.asi"

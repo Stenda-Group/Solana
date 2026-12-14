@@ -54,6 +54,7 @@ sealed class AppSettings
     // off; kept under a new name, so that the "false" an earlier build wrote by default does not count as a choice.
     [System.Text.Json.Serialization.JsonPropertyName("ShareSaves")]
     public bool SyncSaves { get; set; } = true;
+    public bool DiscordPresence { get; set; } = true;        // the Discord card while a game runs (Presence)
     public string InstallFolder { get; set; } = "";          // where downloaded ports go; asked at the first install
     public Dictionary<string, PortPrefs> Ports { get; set; } = new();
     public OnlineSettings Online { get; set; } = new();      // multiplayer

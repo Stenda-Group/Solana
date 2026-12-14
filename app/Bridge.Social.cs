@@ -468,6 +468,8 @@ sealed partial class Bridge
     {
         _beat?.Dispose();
         _meeting?.Dispose();
+        _presenceTimer?.Dispose();
+        lock (_presenceLock) _presence.Close();
         _fake?.Dispose();
         // The server forgets a silent player after 90 s by itself: nothing to say on the way out.
     }

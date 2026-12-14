@@ -407,6 +407,7 @@ function settingsPage() {
     <div class="set"><div class="t">${t('set.language')}</div><select class="field" id="lang">${Object.entries(LANGUAGES).map(([k, v]) => `<option value="${k}" ${k === language() ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
     <div class="set"><div><div class="t">${t('set.version', S.version)}</div></div><button class="btn small" data-act="selfCheck">${ICON.refresh}${t('set.checkUpdate')}</button></div>
     <div class="set"><div><div class="t">${t('set.auto')}</div><div class="d">${t('set.autoD')}</div></div>${sw(S.autoUpdate, 'autoUpdate')}</div>
+    <div class="set"><div><div class="t">${t('set.discord')}</div><div class="d">${t('set.discordD')}</div></div>${sw(S.discordPresence, 'discordPresence')}</div>
     <div class="set"><div style="min-width:0"><div class="t">${t('set.installFolder')}</div><div class="d ellipsis" title="${esc(S.installFolder)}">${esc(S.installFolder || t('set.installAsk'))}</div></div><button class="btn small" data-act="installFolder">${ICON.folder}${t('home.choose')}</button></div>
   </div>`;
   if (!p) return subnav() + launcher;
@@ -732,6 +733,7 @@ const ACTIONS = {
   win: d => { call('window', { do: d.do }).catch(() => { }); },
   autoUpdate: async () => { await act('prefs', { autoUpdate: !S.autoUpdate }); if (S.autoUpdate) checkQuietly(); },
   syncSaves: () => act('prefs', { syncSaves: !S.syncSaves }),
+  discordPresence: () => act('prefs', { discordPresence: !S.discordPresence }),
   installFolder: () => act('installFolder', { title: t('pick.install') }),
   gameDir: () => act('gameDir', { title: t('home.gamedir') }),
   fg: d => act('fg', { backend: d.v }),
