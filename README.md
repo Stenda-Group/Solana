@@ -20,11 +20,7 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
   <img src="docs/home.png" alt="Solana's home page" width="92%">
 </p>
 
-## A quick tour
-
-<p align="center">
-  <img src="docs/tabs.gif" alt="Solana's tabs: home, ports, multiplayer, friends, saves, settings" width="92%">
-</p>
+## What it does
 
 | | |
 |---|---|
