@@ -58,12 +58,13 @@ static class SelfUpdate
 
     // True when a newer version was installed and started: this process then ends. release frees what would keep
     // the new exe from opening (the single-instance lock); progress is given the version and the percent downloaded.
-    public static bool Run(string[] args, Action release, Action<string, int> progress)
+    // manual: asked from the settings, so a failure is said (AppError "update_failed") instead of passing quietly.
+    public static bool Run(string[] args, Action release, Action<string, int> progress, bool manual = false)
     {
         string? exe = Environment.ProcessPath;
         if (exe == null) return false;
         Clean(exe);
-        if (args.Contains(RestartFlag)) return false;
+        if (!manual && args.Contains(RestartFlag)) return false;
         try
         {
             if (Pick(ReadFeed(), Current) is not { } found) return false;
@@ -82,6 +83,7 @@ static class SelfUpdate
         {
             // No network, no release yet, a read-only folder: not worth a message, the next start tries again.
             Note("update skipped: " + (ex is AppError e ? $"{e.Code} {e.Detail}" : ex.Message));
+            if (manual) throw new AppError("update_failed", ex is AppError a ? a.Code : ex.Message);
             Clean(exe);
             return false;
         }

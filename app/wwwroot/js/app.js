@@ -404,6 +404,7 @@ function settingsPage() {
   const p = S.port;
   const launcher = `<h2 style="margin-top:6px">Solana</h2><div class="card group">
     <div class="set"><div class="t">${t('set.language')}</div><select class="field" id="lang">${Object.entries(LANGUAGES).map(([k, v]) => `<option value="${k}" ${k === language() ? 'selected' : ''}>${v}</option>`).join('')}</select></div>
+    <div class="set"><div><div class="t">${t('set.version', S.version)}</div></div><button class="btn small" data-act="selfCheck">${ICON.refresh}${t('set.checkUpdate')}</button></div>
     <div class="set"><div><div class="t">${t('set.auto')}</div><div class="d">${t('set.autoD')}</div></div>${sw(S.autoUpdate, 'autoUpdate')}</div>
     <div class="set"><div style="min-width:0"><div class="t">${t('set.installFolder')}</div><div class="d ellipsis" title="${esc(S.installFolder)}">${esc(S.installFolder || t('set.installAsk'))}</div></div><button class="btn small" data-act="installFolder">${ICON.folder}${t('home.choose')}</button></div>
   </div>`;
@@ -552,6 +553,7 @@ const RENDER = { home: homePage, library: libraryPage, online: onlinePage, frien
 // ---------- Drawing ----------
 function chrome() {
   const badge = p => p === 'library' && S.ports.some(x => x.update?.available) ? '<i class="dot"></i>' : p === 'friends' && S.account.incoming?.length ? `<i class="count">${S.account.incoming.length}</i>` : '';
+  $('#appver').textContent = S.version ? 'v' + S.version : '';
   $('#nav').innerHTML = NAV.map(p => `<button class="navbtn ${p === page || (p === 'settings' && SUB.includes(page)) ? 'on' : ''}" data-act="go" data-page="${p}">${ICON[p]}<span>${t('nav.' + p)}</span>${badge(p)}</button>`).join('');
   $('#gamepill').className = 'pill ' + (S.running ? 'live' : '');
   $('#gamepill').textContent = t(S.running ? 'pill.game' : 'pill.nogame');
@@ -709,6 +711,12 @@ const ACTIONS = {
     if (r?.ok) toast(t('on.testOk', r.ping), 'ok');
     if (await act('connect', { settings: onSet(), address, name: d.name || '' })) { page = 'online'; render(false); }
   },
+  // A newer Solana found from the settings comes down behind the splash, as at start; then this window closes.
+  selfCheck: async () => {
+    toast(t('set.checking'));
+    const r = await call('selfUpdate', { manual: true }).catch(e => { toast(errorText(e), 'bad'); return null; });
+    if (r === false) toast(t('set.upToDate'), 'ok');
+  },
   sendLogs: async () => { if (await ask({ title: t('on.sendLogs'), text: t('on.sendLogsText'), ok: t('on.send') })) act('sendLogs', {}, t('on.logsSent')); },
   internet: () => act('internet'),
   onlineRemove: () => act('onlineRemove'),
@@ -811,8 +819,11 @@ document.addEventListener('input', e => {
 // ---------- Start ----------
 // Solana's own update, on the splash: its version, how far the download is.
 function updating(m) {
-  const splash = $('#splash');
-  if (!splash) return;
+  let splash = $('#splash');
+  if (!splash) {  // asked from the settings: the splash is long gone, it comes back
+    document.body.insertAdjacentHTML('beforeend', '<div id="splash"><img src="img/logo.png" alt=""><i></i><p hidden></p><div class="bar" hidden><b></b></div></div>');
+    splash = $('#splash');
+  }
   splash.querySelector('i').hidden = true;
   const text = splash.querySelector('p'), bar = splash.querySelector('.bar');
   text.hidden = bar.hidden = false;

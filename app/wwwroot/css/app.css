@@ -37,6 +37,8 @@ body.dim .veil { background: rgba(13, 10, 36, .82); }
 #app { position: relative; z-index: 1; display: flex; flex-direction: column; height: 100%; }
 .top { display: flex; align-items: center; gap: 18px; padding: 10px 156px 6px 22px; }
 .brand img { height: 52px; display: block; filter: drop-shadow(0 6px 18px rgba(255, 46, 136, .35)); }
+.brand { display: flex; align-items: flex-end; gap: 6px; }
+.brand small { padding-bottom: 6px; color: var(--mute); font: 600 11px var(--display); letter-spacing: .02em; white-space: nowrap; }
 #nav { display: flex; gap: 2px; flex: 1; min-width: 0; overflow: hidden; }
 .navbtn { position: relative; display: inline-flex; align-items: center; gap: 8px; padding: 9px 12px; border: 0; background: none; border-radius: 12px; cursor: pointer;
   color: var(--mute); font: 700 13.5px var(--display); letter-spacing: .01em; white-space: nowrap; transition: color .2s, background .2s; }

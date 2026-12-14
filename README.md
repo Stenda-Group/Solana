@@ -64,7 +64,7 @@ these ports and is still being tried out.
 ## For developers
 
 .NET 9 SDK on Windows. `tools\build.ps1` builds `dist\Solana.exe`, and `dist\Solana.exe --self-test report.txt`
-checks it. The app is in `app/`, the site and its API in `server/`, the multiplayer plugin in `plugin/`.
+checks it. The app is in `app/`, the multiplayer plugin in `plugin/`. Solana's site and its API are not part of this repository.
 
 ## Credits
 
