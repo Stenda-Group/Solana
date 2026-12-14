@@ -65,10 +65,10 @@ static class Game
     // shortcut: the list written in vodka.exe 0.7.0, whose settings.ini has no such line; to read again when VODKA changes it.
     public static readonly string[] Resolutions = { "3840x2400", "3840x2160", "3440x1440", "2560x1600", "2560x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1280x800", "1280x720" };
 
-    // A guest plays on the save its host lent, in a data folder of its own: the guest's saves are never touched, and
-    // the folder is deleted when the game stops. Beside the script for a port started by one (its script names a
+    // A multiplayer game is played on Solana's reference save, in a data folder of its own: the player's saves are
+    // never touched, and the folder is deleted when the game stops. Beside the script for a port started by one (its script names a
     // folder there), in Solana's own folder otherwise (LARP_DATA_DIR).
-    // shortcut: LarpCity's family and VODKA only; elsewhere a guest plays on its own save.
+    // shortcut: LarpCity's family and VODKA only; elsewhere a player plays on its own save.
     public const string CoopFolder = "coop-data";
     public static bool CanCoopData(PortInfo port) => port.Script ? port.Def.Profiles : port.Def.Id == "vodka";
     public static string CoopDir(PortInfo port) => Path.Combine(port.Script ? port.Folder : AppSettings.AppFolder, CoopFolder);

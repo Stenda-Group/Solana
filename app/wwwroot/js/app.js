@@ -160,7 +160,7 @@ function homePage() {
   const p = S.port, busy = !!S.task, a = S.account;
   const why = S.running ? '' : !p.gameDirOk ? t('why.nogame') : S.update?.recovery ? t('why.recovery') : busy ? t('why.busy') : '';
   const canPlay = !S.running && !why;
-  const up = S.update?.available && !busy ? `<div class="card row" style="border-color:rgba(255,200,87,.5)"><span class="tag gold">${ICON.down}${esc(S.update.available)}</span><span class="grow">${t('upd.s.available', esc(p.kind + ' ' + S.update.available))}</span>${familyOf(p.id)?.notes ? `<button class="btn small ghost" data-act="notes" data-id="${p.id}">${t('lib.notes')}</button>` : ''}<button class="btn primary small" data-act="installUpdate">${t('upd.install', esc(S.update.available))}</button></div>` : '';
+  const up = S.update?.available && !busy ? `<div class="card row" style="border-color:rgba(255,200,87,.5)"><span class="tag gold">${ICON.down}${esc(S.update.available)}</span><span class="grow">${t('upd.s.available', esc(p.kind + ' ' + S.update.available))}</span>${familyOf(p.id)?.notes ? `<button class="btn small ghost" data-act="notes" data-id="${p.id}">${t('lib.notes')}</button>` : ''}<button class="btn primary small" data-act="installUpdate">${t('upd.installNow')}</button></div>` : '';
   const online = (a.friends || []).filter(f => f.state !== 'offline');
   const friends = `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${t('home.friends')}</h3><button class="btn small ghost" data-act="go" data-page="friends">${t('nav.friends')}</button></div>
     ${!a.user ? `<p class="muted small" style="margin:10px 0">${t('home.signin')}</p><button class="btn small primary" data-act="go" data-page="account">${t('acc.signin')}</button>`
@@ -223,7 +223,7 @@ function portRow(x) {
       <div class="pinfo small"><div class="muted ellipsis" title="${esc(x.folder)}">${esc(x.folder)}</div><div class="upd ${tone}">${!u ? t('upd.none') : u.status === 'failed' ? esc(failText(u.detail)) : t('upd.s.' + u.status, esc(u.detail))}</div></div>
       <div class="pacts">
         ${u?.available && familyOf(x.id)?.notes ? `<button class="btn small ghost" data-act="notes" data-id="${x.id}">${t('lib.notes')}</button>` : ''}
-        ${u?.available ? `<button class="btn small primary" data-act="installUpdate" ${f} ${busy || S.running ? 'disabled' : ''}>${ICON.down}${t('upd.install', esc(u.available))}</button>` : ''}
+        ${u?.available ? `<button class="btn small primary" data-act="installUpdate" ${f} ${busy || S.running ? 'disabled' : ''}>${ICON.down}${t('upd.installNow')}</button>` : ''}
         ${u?.canRollback ? `<button class="btn small" data-act="rollback" ${f} ${busy || S.running ? 'disabled' : ''}>${t('upd.rollback')}</button>` : ''}
         ${x.canRuntimes ? `<button class="btn small" data-act="runtimes" ${f} ${busy ? 'disabled' : ''}>${ICON.down}${t('upd.runtimes')}</button>` : ''}
         ${u ? icon('checkUpdate', ICON.refresh, t('upd.check'), '', busy) : ''}
@@ -247,10 +247,7 @@ const MODELS = [['0', 'model.auto'], ['0x6B13B6B43F959856', 'model.lucia'], ['0x
   ['0x13BB5F7616899F6D', 'model.casualM'], ['0xDA38B803052ADE88', 'model.streetF'], ['0x9A3A5AAAEE35D3E4', 'model.casualF'], ['0xAB56D0EF8532666B', 'model.artist']];
 const COLORS = ['0xFFFFFFFF', '0xFF7A1AFF', '0xF5364CFF', '0xFF5FB4FF', '0xB07CFFFF', '0x5AC8FAFF', '0x3DDC84FF', '0xFFD23FFF'];
 // What the page holds of the multiplayer settings, fields being typed included.
-// A save in the multiplayer page's list: its profile when the port has several, its title, how far it is, its date.
-const saveLabel = (s, all) => [all.some(x => x.profile !== s.profile) ? profileName(s.profile) : '', s.title || t('sav.untitled'),
-  s.total == null ? '' : Math.round(s.total) + ' %', fmtDate(s.date), s.auto ? t('sav.auto') : ''].filter(Boolean).join(' · ');
-const onSet = (extra = {}) => ({ ...S.online.settings, save: $('#on-save')?.value ?? S.online.settings.save, name: $('#on-name')?.value ?? S.online.settings.name, port: parseInt($('#on-port')?.value, 10) || S.online.settings.port, ...extra });
+const onSet = (extra = {}) => ({ ...S.online.settings, name: $('#on-name')?.value ?? S.online.settings.name, port: parseInt($('#on-port')?.value, 10) || S.online.settings.port, ...extra });
 
 function serverRows() {
   if (!servers || servers.tab !== serverTab) return `<div class="empty">${t('on.searching')}</div>`;
@@ -295,7 +292,6 @@ function onlinePage() {
         <form class="row" data-form="join" style="flex-wrap:nowrap"><input class="field grow" id="join" placeholder="${t('on.address')}" value="${esc(o.session.host ? '' : o.session.address)}" spellcheck="false"><button class="btn primary" ${S.task ? 'disabled' : ''}>${t('on.join')}</button></form></div>
       <div class="card form"><h3>${t('on.player')}</h3>
         ${name ? `<div class="row">${avatar(S.account.user)}<b>${esc(name)}</b></div>` : `<label>${t('on.name')}<input class="field" id="on-name" data-on="1" maxlength="31" value="${esc(st.name)}"></label>`}
-        ${o.saves.length ? `<label>${t('on.save')}<select class="field" id="on-save" data-on="1"><option value="">${t('on.saveAuto')}</option>${o.saves.map(s => `<option value="${esc(s.value)}" ${s.value === st.save ? 'selected' : ''}>${esc(saveLabel(s, o.saves))}</option>`).join('')}</select></label>` : ''}
         <div class="opt"><label>${t('on.look')}</label><div class="chips">${MODELS.map(([k, l]) => `<button class="${k.toLowerCase() === st.character.toLowerCase() ? 'on' : ''}" data-act="onSet" data-k="character" data-v="${k}">${t(l)}</button>`).join('')}</div></div>
         <div class="opt"><label>${t('on.color')}</label><div class="swatches">${COLORS.map(c => `<button class="${c === st.color ? 'on' : ''}" style="background:#${c.slice(2, 8)}" data-act="onSet" data-k="color" data-v="${c}" aria-label="${c}"></button>`).join('')}</div></div>
         <div class="set" style="padding:0"><div class="t">${t('on.vicemenu')}</div>${sw(st.viceMenu, 'onSet', `data-k="viceMenu" data-v="${!st.viceMenu}"`)}</div>

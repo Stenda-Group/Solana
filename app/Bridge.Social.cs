@@ -286,9 +286,8 @@ sealed partial class Bridge
         string language = _s.Language.Length > 0 ? _s.Language : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
         if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, language); return; }
         OnlineMod.Install(port, _s.Online, name, language);
-        // The two players on one save: the host leaves its own for who joins, the guest starts on it.
-        if (_s.Online.Host) LendSave(port, Token);
-        Play(_s.Online.Save, !_s.Online.Host && BorrowSave(port, $"{_s.Online.Address}:{_s.Online.JoinPort}", Token));
+        // The two players on one save: Solana's reference save, for the host as for the guest.
+        Play(ReferenceSave(port));
     }
 
     void ApplyOnline(JsonObject m)
@@ -303,7 +302,6 @@ sealed partial class Bridge
         o.ViceMenu = r["viceMenu"]?.GetValue<bool>() ?? o.ViceMenu;
         o.GuestCheats = r["guestCheats"]?.GetValue<bool>() ?? o.GuestCheats;
         if (r["visibility"]?.GetValue<string>() is "friends" or "public" or "private") o.Visibility = r["visibility"]!.GetValue<string>();
-        if (r["save"]?.GetValue<string>() is { Length: <= 400 } save) o.Save = save;  // checked against the port's saves when the game starts
     }
 
     // The page sends model keys and colours as hex: anything else stays out of the .ini.
@@ -387,8 +385,7 @@ sealed partial class Bridge
         var o = _s.Online;
         return new
         {
-            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, visibility = o.Visibility, save = o.Save },
-            saves = SaveChoices(port),
+            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, visibility = o.Visibility },
             session = new { active = _session && Running(), host = o.Host, address = o.Address, port = o.Host ? o.Port : o.JoinPort },
             supported = port?.Def.Online ?? false, installed = port != null && OnlineMod.Installed(port),
             // What a distant partner types: the public address, and a game VPN's. A local address is of no use to them.

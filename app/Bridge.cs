@@ -468,10 +468,9 @@ sealed partial class Bridge
 
     // ---------------------------------------------------------------- play
 
-    // save: "profile|id" for a game on a chosen save (multiplayer), on its data profile, the profile's other saves
-    // aside until the game stops; empty, or a save that is no longer there: the game picks, as usual.
-    // borrowed: as a guest on the save the host lent, in its own data folder (BorrowSave), deleted when the game stops.
-    void Play(string save = "", bool borrowed = false)
+    // coop: a multiplayer game, on Solana's reference save (CoopSave), in a data folder of its own deleted when the
+    // game stops; the player's own saves are never touched.
+    void Play(bool coop = false)
     {
         var port = RequirePort();
         var prefs = _s.For(port.Folder);
@@ -481,13 +480,10 @@ sealed partial class Bridge
         string dir = Ports.GameDir(port, prefs);
         if (!Ports.GameDirValid(dir) && port.Def.Launch != "entry") throw new AppError("no_game", dir);
         RejoinSaves(port);
-        var chosen = borrowed ? null : ChosenSave(port, save);
-        if (borrowed) prefs = prefs.OnCoop();
-        else if (chosen is { } c) prefs = prefs.On(c.profile);
+        if (coop) prefs = prefs.OnCoop();
         string profile = prefs.Profile;
-        Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {(borrowed ? Game.CoopFolder : profile)}");
-        if (!borrowed) SyncSaves(port, profile, pull: true);
-        if (chosen is { } only) Log($"save chosen: {only.id} ({Saves.Only(only.title, only.id)} aside)");
+        Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {(coop ? Game.CoopFolder : profile)}");
+        if (!coop) SyncSaves(port, profile, pull: true);
         try
         {
             _game = Game.Start(port, prefs, Log, code =>
@@ -495,70 +491,42 @@ sealed partial class Bridge
                 Log($"exit {code}");
                 if (Ports.GameRunning()) return;
                 RejoinSaves(port);
-                if (borrowed) DropBorrowed(port);
+                if (coop) DropBorrowed(port);
                 else SyncSaves(port, profile, pull: false);
             });
         }
-        catch { RejoinSaves(port); if (borrowed) DropBorrowed(port); throw; }  // the game did not start: all comes back at once
+        catch { RejoinSaves(port); if (coop) DropBorrowed(port); throw; }  // the game did not start: all comes back at once
     }
 
-    (string profile, string title, string id)? ChosenSave(PortInfo port, string save)
-    {
-        int bar = save.IndexOf('|');
-        // shortcut: not for a port opened through its own launcher, whose exit says nothing of the game's.
-        if (bar <= 0 || port.Def.Launch == "entry") return null;
-        string profile = save[..bar], id = save[(bar + 1)..];
-        if (!Ports.Profiles(port).Contains(profile, StringComparer.OrdinalIgnoreCase) || Ports.TitleDir(Ports.DataDir(port, profile)) is not { } title) return null;
-        return Saves.List(title).Any(s => s.Active && s.Id == id) ? (profile, title, id) : null;
-    }
-
-    // Hosting: the save the game starts on (the one chosen, else the most recent of the data folder in use) is left
-    // on Solana's server for who joins. Sent while the game starts; a failure is logged and stops nothing.
-    void LendSave(PortInfo port, string token)
-    {
-        try
-        {
-            var chosen = ChosenSave(port, _s.Online.Save);
-            string? title = chosen?.title ?? Ports.TitleDir(Ports.DataDir(port, _s.For(port.Folder).Profile));
-            string? id = chosen?.id ?? (title == null ? null : Saves.List(title).Where(s => s.Active && s.Error == null).MaxBy(s => s.Date, StringComparer.Ordinal)?.Id);
-            if (title == null || id == null || token.Length == 0) return;
-            byte[] zip = Saves.Pack(title, id);
-            Task.Run(() =>
-            {
-                try { Api.Upload("saveSend", "save", zip, token); Log($"save lent to who joins: {Path.GetFileName(id)} ({zip.Length / 1024} KB)"); }
-                catch (AppError e) { Log("save not lent: " + e.Code); }
-            });
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError) { Log("save not lent: " + ex.Message); }
-    }
-
-    // Joining: takes the save the host lent and builds the data folder this game starts on, with this player's own
-    // settings. False when the host lent none, or this port cannot start on another folder: the guest's own save then.
-    bool BorrowSave(PortInfo port, string address, string token)
+    // Every multiplayer game, host and guest alike, starts on the same save: Solana's reference save, a 100 % game
+    // kept on Solana's site (download/coop-save.zip, the last one taken kept beside the settings for when the site does
+    // not answer). It is written in a data folder of its own, with this player's own settings. False when this port
+    // cannot start on another folder, or no reference save could be had: the player's own save then.
+    bool ReferenceSave(PortInfo port)
     {
         DropBorrowed(port);
-        if (token.Length == 0 || !Game.CanCoopData(port)) return false;
+        if (!Game.CanCoopData(port)) { Log("this port cannot start on the reference save: the player's own is used"); return false; }
         try
         {
-            if (Api.Call("saveTake", new JsonObject { ["address"] = address }, token)["save"]?.GetValue<string>() is not { } lent) { Log("the host lent no save: this PC's own is used"); return false; }
+            if (CoopSave.Get(Log) is not { } zip) { Log("no reference save: the player's own is used"); return false; }
             string? own = Ports.TitleDir(Ports.DataDir(port, _s.For(port.Folder).Profile));
             string root = Game.CoopDir(port), title = Directory.CreateDirectory(Path.Combine(root, own == null ? "7952987A" : Path.GetFileName(own))).FullName;
-            string container = Saves.Unpack(Convert.FromBase64String(lent), Path.Combine(root, "in"));
+            string container = Saves.Unpack(zip, Path.Combine(root, "in"));
             Saves.Import(title, container);
             Directory.Delete(Path.Combine(root, "in"), true);
             if (own != null) Saves.BringSettings(own, title);
-            Log($"playing on the host's save: {Path.GetFileName(container)} (in {root}, deleted when the game stops)");
+            Log($"playing on the reference save: {Path.GetFileName(container)} (in {root}, deleted when the game stops)");
             return true;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError or FormatException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError)
         {
-            Log("the host's save was not taken: " + ex.Message);
+            Log("the reference save was not set up: " + ex.Message);
             DropBorrowed(port);
             return false;
         }
     }
 
-    // The folder of a lent save goes when its game has stopped, and wherever that was missed.
+    // The folder of the reference save goes when its game has stopped, and wherever that was missed.
     void DropBorrowed(PortInfo port)
     {
         try { if (Directory.Exists(Game.CoopDir(port))) Directory.Delete(Game.CoopDir(port), true); }
@@ -575,19 +543,6 @@ sealed partial class Bridge
                 if (Ports.TitleDir(Ports.DataDir(port, profile)) is { } title && Saves.Rejoin(title) is > 0 and var back) Log($"saves given back: {back} ({profile})");
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError) { Log("saves not given back: " + ex.Message); }
-    }
-
-    // The saves a multiplayer game can start on: the ones the game sees, in every data profile of the port.
-    object[] SaveChoices(PortInfo? port)
-    {
-        if (port == null || port.Def.Launch == "entry") return [];
-        try
-        {
-            return Ports.Profiles(port).SelectMany(profile => Ports.TitleDir(Ports.DataDir(port, profile)) is { } title
-                ? Saves.List(title).Where(s => s.Active).Select(s => (object)new { value = profile + "|" + s.Id, profile, title = s.Title, total = s.Total, date = s.Date, auto = s.Auto })
-                : []).ToArray();
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or AppError) { return []; }
     }
 
     // The same saves on every port (the launcher's setting): before a port starts it takes what the others hold
