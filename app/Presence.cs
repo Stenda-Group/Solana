@@ -8,6 +8,7 @@ namespace Solana;
 //   Grand Theft Auto VI
 //   Chapitre III - Joue avec Jason
 //   VODKA 0.7.1 - Launcher Solana
+// and in a multiplayer game "Multijoueur - 2 joueurs" over "Launcher Solana".
 // on Discord's own "Grand Theft Auto VI" entry (its list of detectable games), through the local pipe the Discord
 // desktop app opens (discord-ipc-N): no account, no network. Off in the main settings (AppSettings.DiscordPresence).
 // The hero comes from SolanaPresence.asi, in the game; the chapter from the title of the last save (a mission's name).
@@ -15,7 +16,6 @@ namespace Solana;
 sealed class Presence
 {
     const string ClientId = "1445160676522856458";  // Discord's "Grand Theft Auto VI"
-    const string SmallImage = "https://stenda.fr/apps/solana/img/solana.png";
 
     public sealed record Card(string Details, string State, long Start);
 
@@ -79,7 +79,6 @@ sealed class Presence
                 ["details"] = card.Details,
                 ["state"] = card.State,
                 ["timestamps"] = new JsonObject { ["start"] = card.Start },
-                ["assets"] = new JsonObject { ["small_image"] = SmallImage, ["small_text"] = "Launcher Solana" },
             },
         },
     };
@@ -122,6 +121,17 @@ sealed class Presence
             : chapter != null ? $"{ch} {chapter}"
             : who.Length > 0 ? who : story;
     }
+
+    public static string Multiplayer(string language, int players) => language switch
+    {
+        "en" => $"Multiplayer - {players} player{(players > 1 ? "s" : "")}",
+        "es" => $"Multijugador - {players} jugador{(players > 1 ? "es" : "")}",
+        "it" => $"Multigiocatore - {players} giocator{(players > 1 ? "i" : "e")}",
+        "ru" => $"Мультиплеер - {players} {(players > 1 ? "игрока" : "игрок")}",  // 2 to 4: игрока
+        _ => $"Multijoueur - {players} joueur{(players > 1 ? "s" : "")}",
+    };
+
+    public const string Launcher = "Launcher Solana";
 
     public static string State(PortInfo port) => $"{port.Kind} {port.Version}".Trim() + " - Launcher Solana";
 

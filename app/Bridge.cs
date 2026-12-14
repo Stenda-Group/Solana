@@ -515,14 +515,18 @@ sealed partial class Bridge
         try
         {
             (PortInfo port, string? title, DateTime start)? played;
-            bool on;
+            bool on, together;
             string language;
-            lock (_lock) { played = _played; on = _s.DiscordPresence; language = _s.Language; }
+            lock (_lock) { played = _played; on = _s.DiscordPresence; language = _s.Language; together = _session; }
             if (language.Length == 0) language = System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
             Presence.Card? card = null;
             if (on && played is { } p && Running())
-                card = new(Presence.Details(language, Presence.Chapter(p.title), Presence.Hero(p.port, p.start)), Presence.State(p.port),
-                           new DateTimeOffset(p.start).ToUnixTimeSeconds());
+            {
+                long start = new DateTimeOffset(p.start).ToUnixTimeSeconds();
+                // A multiplayer game: the players there, the plugin saying whether the partner is (one seat for now).
+                card = together ? new(Presence.Multiplayer(language, OnlineMod.ReadNet(p.port).partner ? 2 : 1), Presence.Launcher, start)
+                    : new(Presence.Details(language, Presence.Chapter(p.title), Presence.Hero(p.port, p.start)), Presence.State(p.port), start);
+            }
             if (_presence.Show(card)) Log($"Discord: {card!.Details} · {card.State}");
         }
         finally { Monitor.Exit(_presenceLock); }

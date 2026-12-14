@@ -39,7 +39,8 @@ static class SelfTest
             Multiplayer(port, root);
             Check("discord card: chapter and hero", Presence.Details("fr", Presence.ChapterOf("(Auto) Moses"), "jason") == "Chapitre II - Joue avec Jason"
                 && Presence.Details("en", null, "lucia") == "Playing as Lucia" && Presence.Details("fr", Presence.ChapterOf("Unknown"), null) == "Mode histoire"
-                && Presence.ChapterOf("The End of the Road") == "V" && Presence.ChapterOf("Конец пути") == "V");
+                && Presence.ChapterOf("The End of the Road") == "V" && Presence.ChapterOf("Конец пути") == "V"
+                && Presence.Multiplayer("fr", 2) == "Multijoueur - 2 joueurs" && Presence.Multiplayer("fr", 1) == "Multijoueur - 1 joueur");
             Check("session log: addresses masked", SessionLog.Mask("E 1 partner arrived from 86.247.12.3:27350, v1.2.3") == "E 1 partner arrived from x.x.x.x:27350, v1.2.3");
             OwnUpdate(root);
             if (real != null) SavesOn(real, root);

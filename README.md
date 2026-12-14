@@ -73,8 +73,9 @@ these ports and is still being tried out.
 - **Your player.** Pick your character (Lucia, Jason or a passer-by) and the colour of your name. The ViceMenu
   cheat menu is optional, and the host decides whether the guest may open it.
 - **Discord status.** While you play, Discord shows *Grand Theft Auto VI*, the chapter and the hero you play
-  (« Chapitre III - Joue avec Jason ») and the port (« VODKA 0.7.1 - Launcher Solana »). On by default, off in the
-  settings; only when the Discord app is open on the PC.
+  (« Chapitre III - Joue avec Jason ») and the port (« VODKA 0.7.1 - Launcher Solana »); in a multiplayer game
+  « Multijoueur - 2 joueurs » over « Launcher Solana ». On by default, off in the settings; only when the Discord app
+  is open on the PC.
 - **Something went wrong?** *Send my logs* sends Solana's logs to its team, so a failed game can be understood
   without exchanging files. *Help improve multiplayer* (off by default) goes further: during a game for two, both
   PCs send their network measures and multiplayer log, IP addresses masked, kept 14 days, so a game can be read
