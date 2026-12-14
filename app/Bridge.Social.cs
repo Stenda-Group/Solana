@@ -78,7 +78,7 @@ sealed partial class Bridge
                 break;
             case "accRename":
                 var renamed = Api.Call("rename", new JsonObject { ["name"] = Text("name") }, Token);
-                lock (_lock) _me = renamed["user"]?.DeepClone() ?? _me;
+                lock (_lock) { _me = renamed["user"]?.DeepClone() ?? _me; KeepAccountName(); _s.Save(); }
                 break;
             case "accLogout":
                 try { Api.Call("logout", null, Token); } catch (AppError) { }
@@ -169,6 +169,14 @@ sealed partial class Bridge
     // ---------------------------------------------------------------- account
 
     // Keeps what a sign-in answered: the session and the user. A refused session is forgotten.
+    // The player's name in game is the account's: kept as the multiplayer name too, so that it stays the default
+    // once signed out (instead of the Windows user name). Under _lock.
+    void KeepAccountName()
+    {
+        string name = (_me?["name"]?.GetValue<string>() ?? "").Trim();
+        if (name.Length > 0) _s.Online.Name = name.Length > 31 ? name[..31] : name;
+    }
+
     void Signed(Func<JsonObject> ask, bool keepToken = false)
     {
         try
@@ -178,6 +186,7 @@ sealed partial class Bridge
             {
                 if (!keepToken) _s.Session = Api.Protect(answer["token"]?.GetValue<string>() ?? "");
                 _me = answer["user"]?.DeepClone();
+                KeepAccountName();
                 _s.Save();
             }
             Log($"signed in: {_me?["name"]}");

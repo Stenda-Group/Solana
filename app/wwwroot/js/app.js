@@ -58,7 +58,7 @@ let page = 'home';
 let scanning = true;
 let catalog = null;         // { families }, null while it loads
 let servers = null;         // the multiplayer games of the open tab, null while they are looked for
-let serverTab = 'friends';
+let serverTab = 'friends', onTab = 'games';  // onTab: Parties, Héberger une partie or Mon joueur
 let authMode = 'login';     // the account form shown: login, register, forgot
 let muted = true;           // the trailer's sound
 let cfg = null;             // the selected port's settings and controls
@@ -276,31 +276,48 @@ function onlinePage() {
   }
   const st = o.settings, live = o.session.active, name = S.account.user?.name;
   const banner = live ? `<div class="card row" style="margin-bottom:14px;border-color:rgba(79,227,164,.45)"><span class="pill live">${t('pill.game')}</span><b class="grow">${o.session.host ? t('on.live.host', o.session.port) : t('on.live.join', esc(o.session.address))}</b>${o.session.host ? `<span class="muted small">${o.listed ? t('on.listed') : st.visibility === 'private' ? '' : t('on.notListed')}</span>` : ''}</div>` : '';
+  const tabs = [['games', ICON.online, 'on.servers'], ['host', ICON.play, 'on.hostT'], ['player', ICON.user, 'on.player']]
+    .map(([k, i, l]) => `<button class="${onTab === k ? 'on' : ''}" data-act="onTab" data-tab="${k}">${i || ''}${t(l)}</button>`).join('');
+  return `${banner}<div class="ptabs">${tabs}</div><div class="rise">${onTab === 'host' ? hostTab(o, st) : onTab === 'player' ? playerTab(o, st, name) : gamesTab(o)}</div>`;
+}
+
+// "Parties": the games one can join, by list or by address.
+function gamesTab(o) {
+  const filters = ['friends', 'public', 'lan', 'favorites', 'history'].map(x => `<button class="${serverTab === x ? 'on' : ''}" data-act="serverTab" data-tab="${x}">${t('on.tab.' + x)}</button>`).join('');
+  return `<div class="subnav">${filters}<span class="grow"></span><button class="btn small" data-act="serverTab" data-tab="${serverTab}">${ICON.refresh}${t('lib.rescan')}</button></div>
+    <div class="card" style="padding:8px">${serverRows()}</div>
+    <div class="card form" style="margin-top:14px"><h3>${t('on.joinT')}</h3>
+      <form class="row" data-form="join" style="flex-wrap:nowrap"><input class="field grow" id="join" placeholder="${t('on.address')}" value="${esc(o.session.host ? '' : o.session.address)}" spellcheck="false"><button class="btn primary" ${S.task ? 'disabled' : ''}>${t('on.join')}</button></form></div>`;
+}
+
+// "Héberger une partie": who may join on the left, how friends reach this PC on the right.
+function hostTab(o, st) {
   const seg = ['friends', 'public', 'private'].map(v => `<button class="${st.visibility === v ? 'on' : ''}" data-act="onSet" data-k="visibility" data-v="${v}">${t('on.vis.' + v)}</button>`).join('');
   const addresses = o.addresses.map(a => `<div class="addr"><code>${esc(a.address)}:${st.port}</code><span class="muted small">${esc(a.network)}</span></div>`).join('');
   const net = o.publicAddress ? `<div class="addr"><code>${esc(o.publicAddress)}:${st.port}</code><span class="muted small">${t(!o.internet ? 'on.public' : o.internet.mapped ? 'on.mapped' : 'on.notMapped')}</span></div>` : '';
-  const tabs = ['friends', 'public', 'lan', 'favorites', 'history'].map(x => `<button class="${serverTab === x ? 'on' : ''}" data-act="serverTab" data-tab="${x}">${t('on.tab.' + x)}</button>`).join('');
-  return `${banner}<div class="two">
+  return `<div class="two">
     <div class="card form"><h3>${t('on.hostT')}</h3>
       <div class="opt"><label>${t('on.visibility')}</label><div class="seg">${seg}</div></div>
       <div class="set" style="padding:0"><div class="t">${t('on.cheats')}</div>${sw(st.guestCheats, 'onSet', `data-k="guestCheats" data-v="${!st.guestCheats}"`)}</div>
-      <div class="opt"><label>${t('on.myAddresses')}</label>${net}${addresses}
-        <div class="row" style="margin-top:6px"><label class="muted small">${t('on.port')}</label><input class="field" id="on-port" data-on="1" inputmode="numeric" style="min-width:0;width:90px" value="${st.port}"><button class="btn small" data-act="internet">${t(o.internet ? 'on.internetClose' : 'on.internet')}</button></div></div>
       <button class="btn primary wide" data-act="host" ${S.task ? 'disabled' : ''}>${ICON.play}${t('on.host')}</button></div>
-    <div style="display:grid;gap:14px">
-      <div class="card form"><h3>${t('on.joinT')}</h3>
-        <form class="row" data-form="join" style="flex-wrap:nowrap"><input class="field grow" id="join" placeholder="${t('on.address')}" value="${esc(o.session.host ? '' : o.session.address)}" spellcheck="false"><button class="btn primary" ${S.task ? 'disabled' : ''}>${t('on.join')}</button></form></div>
-      <div class="card form"><h3>${t('on.player')}</h3>
-        ${name ? `<div class="row">${avatar(S.account.user)}<b>${esc(name)}</b></div>` : `<label>${t('on.name')}<input class="field" id="on-name" data-on="1" maxlength="31" value="${esc(st.name)}"></label>`}
-        <div class="opt"><label>${t('on.look')}</label><div class="chips">${MODELS.map(([k, l]) => `<button class="${k.toLowerCase() === st.character.toLowerCase() ? 'on' : ''}" data-act="onSet" data-k="character" data-v="${k}">${t(l)}</button>`).join('')}</div></div>
-        <div class="opt"><label>${t('on.color')}</label><div class="swatches">${COLORS.map(c => `<button class="${c === st.color ? 'on' : ''}" style="background:#${c.slice(2, 8)}" data-act="onSet" data-k="color" data-v="${c}" aria-label="${c}"></button>`).join('')}</div></div>
-        <div class="set" style="padding:0"><div class="t">${t('on.vicemenu')}</div>${sw(st.viceMenu, 'onSet', `data-k="viceMenu" data-v="${!st.viceMenu}"`)}</div>
-        ${o.installed && !S.running ? `<div><button class="btn small ghost" data-act="onlineRemove">${ICON.trash}${t('on.remove')}</button></div>` : ''}
-        ${S.account.user ? `<div class="set" style="padding:0"><div class="t">${t('on.share')}<div class="muted small">${t('on.shareText')}</div></div>${sw(st.shareSession, 'onSet', `data-k="shareSession" data-v="${!st.shareSession}"`)}</div>
-        <div><button class="btn small ghost" data-act="sendLogs">${t('on.sendLogs')}</button></div>` : ''}</div>
-    </div></div>
-    <h2>${t('on.servers')}<span class="grow"></span><button class="btn small" data-act="serverTab" data-tab="${serverTab}">${ICON.refresh}${t('lib.rescan')}</button></h2>
-    <div class="subnav">${tabs}</div><div class="card" style="padding:8px">${serverRows()}</div>`;
+    <div class="card form"><h3>${t('on.myAddresses')}</h3>${net}${addresses}
+      <div class="row"><label class="muted small">${t('on.port')}</label><input class="field" id="on-port" data-on="1" inputmode="numeric" style="min-width:0;width:90px" value="${st.port}"><button class="btn small" data-act="internet">${t(o.internet ? 'on.internetClose' : 'on.internet')}</button></div></div>
+  </div>`;
+}
+
+// "Mon joueur": how the others see this player, the same whether hosting or joining.
+function playerTab(o, st, name) {
+  return `<div class="two">
+    <div class="card form"><h3>${t('on.player')}</h3>
+      ${name ? `<div class="row">${avatar(S.account.user)}<b>${esc(name)}</b></div>` : `<label>${t('on.name')}<input class="field" id="on-name" data-on="1" maxlength="31" value="${esc(st.name)}"></label>`}
+      <div class="opt"><label>${t('on.look')}</label><div class="chips">${MODELS.map(([k, l]) => `<button class="${k.toLowerCase() === st.character.toLowerCase() ? 'on' : ''}" data-act="onSet" data-k="character" data-v="${k}">${t(l)}</button>`).join('')}</div></div>
+      <div class="opt"><label>${t('on.color')}</label><div class="swatches">${COLORS.map(c => `<button class="${c === st.color ? 'on' : ''}" style="background:#${c.slice(2, 8)}" data-act="onSet" data-k="color" data-v="${c}" aria-label="${c}"></button>`).join('')}</div></div></div>
+    <div class="card form"><h3>${t('on.options')}</h3>
+      <div class="set" style="padding:0"><div class="t">${t('on.vicemenu')}</div>${sw(st.viceMenu, 'onSet', `data-k="viceMenu" data-v="${!st.viceMenu}"`)}</div>
+      ${S.account.user ? `<div class="set" style="padding:0"><div class="t">${t('on.share')}<div class="muted small">${t('on.shareText')}</div></div>${sw(st.shareSession, 'onSet', `data-k="shareSession" data-v="${!st.shareSession}"`)}</div>
+      <div><button class="btn small ghost" data-act="sendLogs">${t('on.sendLogs')}</button></div>` : ''}
+      ${o.installed && !S.running ? `<div><button class="btn small ghost" data-act="onlineRemove">${ICON.trash}${t('on.remove')}</button></div>` : ''}</div>
+  </div>`;
 }
 
 // ---------- Account and friends ----------
@@ -592,7 +609,7 @@ function trailer() {
 document.addEventListener('visibilitychange', () => { if (S) trailer(); });
 
 // What the current page shows of the state: redrawn by the timer only when this changes.
-const sign = () => JSON.stringify({ ...S, log: 0, task: S.task && { ...S.task, percent: 0 }, scanning, page, catalog, servers, serverTab, authMode, muted });
+const sign = () => JSON.stringify({ ...S, log: 0, task: S.task && { ...S.task, percent: 0 }, scanning, page, catalog, servers, serverTab, onTab, authMode, muted });
 
 function render(animate = true) {
   if (!S) return;
@@ -723,6 +740,7 @@ const ACTIONS = {
   internet: () => act('internet'),
   onlineRemove: () => act('onlineRemove'),
   serverTab: d => loadServers(d.tab),
+  onTab: d => { onTab = d.tab; render(); },
   favorite: async d => { await act('favorite', { address: d.address, port: +d.port, name: d.name }); loadServers(); },
   forget: async d => { await act('forget', { address: d.address, port: +d.port }); loadServers(); },
   go: d => go(d.page),

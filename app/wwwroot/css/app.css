@@ -269,6 +269,11 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 .soundbtn { position: fixed; right: 26px; bottom: 26px; z-index: 5; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line); background: rgba(13, 10, 36, .6); cursor: pointer; display: grid; place-items: center; color: var(--ink); }
 .soundbtn:hover { background: rgba(13, 10, 36, .85); border-color: rgba(255, 255, 255, .3); }
 .soundbtn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.ptabs { display: flex; gap: 4px; margin: 0 0 18px; border-bottom: 1px solid var(--line); }
+.ptabs button { display: inline-flex; align-items: center; gap: 8px; padding: 12px 18px 13px; margin-bottom: -1px; border: 0; border-bottom: 2px solid transparent; background: none; color: var(--mute); font: inherit; font-size: 15px; font-weight: 800; cursor: pointer; transition: color .2s, border-color .2s; }
+.ptabs button svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.9; stroke-linecap: round; stroke-linejoin: round; }
+.ptabs button:hover { color: var(--ink); }
+.ptabs button.on { color: var(--ink); border-bottom-color: var(--pink, #ff5fb4); }
 .subnav { display: flex; gap: 6px; margin: 2px 0 14px; flex-wrap: wrap; }
 .subnav button { padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: none; color: var(--mute); font-weight: 700; cursor: pointer; transition: color .2s, background .2s; }
 .subnav button:hover { color: var(--ink); background: var(--panel2); }

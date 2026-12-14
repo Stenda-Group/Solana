@@ -355,6 +355,7 @@ const T = {
   "on.internetClose": ["Refermer", "Close again", "Cerrar", "Richiudi", "Закрыть"],
   "on.mapped": ["port ouvert sur la box", "port opened on the router", "puerto abierto en el router", "porta aperta sul router", "порт открыт на роутере"],
   "on.notMapped": ["port à ouvrir à la main sur la box", "port to open by hand on the router", "puerto a abrir a mano en el router", "porta da aprire a mano sul router", "порт нужно открыть вручную"],
+  "on.options": ["Options", "Options", "Opciones", "Opzioni", "Настройки"],
   "on.player": ["Mon joueur", "My player", "Mi jugador", "Il mio giocatore", "Мой игрок"],
   "on.name": ["Nom", "Name", "Nombre", "Nome", "Имя"],
   "on.look": ["Personnage", "Character", "Personaje", "Personaggio", "Персонаж"],
