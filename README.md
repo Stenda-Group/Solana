@@ -62,6 +62,12 @@ these ports and is still being tried out.
   both see the same passer-by, the same car, the same police. Shoot someone and they fall in both games; players
   can hurt each other too. Far from the host (beyond about 150 m), the guest gets their own town back until they
   come closer again: a single game only brings to life the streets around its own player.
+- **Cars that really drive.** The other player's car, and every car of the host's traffic, is a real car in your
+  game: it rolls at its real speed, you can bump into it, and shots and crashes on it reach the real one — wreck it
+  and it blows up in both games. Get in on the passenger side of your partner's car and you ride with them.
+- **Each their own wanted level.** A crime only raises its author's stars, and only they see them; the other
+  player sees the police coming after them. Stay in their car or within about 12 m while the police chase them and
+  you are an accomplice: your stars rise to theirs, and the police go after both of you.
 - **Both players on the same save.** Every multiplayer game starts on Solana's reference save, a 100 % game,
   for the host and for the guest alike. It is played in a folder of its own: your own saves are never touched.
 - **Your player.** Pick your character (Lucia, Jason or a passer-by) and the colour of your name. The ViceMenu

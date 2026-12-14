@@ -5,3 +5,4 @@ dist/
 server/
 build/
 tools/world.jsonl
+tools/police.jsonl

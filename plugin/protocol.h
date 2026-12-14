@@ -4,7 +4,7 @@
 #include <cstdint>
 
 constexpr uint32_t PROTOCOL_MAGIC = 0x4E4F444C;  // "LDON"
-constexpr uint8_t PROTOCOL_VERSION = 3;
+constexpr uint8_t PROTOCOL_VERSION = 4;
 constexpr uint8_t PACKET_HELLO = 1;    // player name, character and colour, once a second
 constexpr uint8_t PACKET_POSE = 2;     // position and heading, 20 times a second
 constexpr uint8_t PACKET_BYE = 3;      // leaving (the plugin unloads)
@@ -18,6 +18,9 @@ constexpr uint8_t PACKET_HIT = 10;     // health lost to a hit on a copy in the 
 constexpr uint8_t PACKET_WORLD = 11;   // host to guest: the people and vehicles around the guest, 10 times a second
 constexpr uint8_t POSE_IN_VEHICLE = 1;
 constexpr uint8_t POSE_DEAD = 2;       // the player is dead or dying
+constexpr uint8_t POSE_IN_YOUR_CAR = 4; // sitting in the receiver's own vehicle (x..z: where); the seat in POSE_SEAT bits
+constexpr uint8_t POSE_WRECKED = 8;     // their vehicle is destroyed
+constexpr uint8_t POSE_SEAT_SHIFT = 4;  // bits 4-7: seat + 2 (1 = the driver's seat -1)
 constexpr int NAME_MAX = 32;
 constexpr int CHAT_MAX = 96;
 
@@ -58,9 +61,10 @@ struct ShotPacket {
 struct HitPacket {
     uint32_t amount;      // health lost
     uint32_t weapon;      // what hit, as far as the sender knows (0: unknown)
-    uint16_t target;      // 0: the receiver's character; else the id of one of the host's people (WorldEntity.id)
+    uint16_t target;      // 0: the receiver's character; HIT_YOUR_CAR: its vehicle; else one of the host's people or vehicles (WorldEntity.id)
     uint16_t reserved;
 };
+constexpr uint16_t HIT_YOUR_CAR = 0xFFFF;
 constexpr int WORLD_PER_PACKET = 30;
 struct WorldHeader {
     uint32_t timeMs;      // host's clock
@@ -82,6 +86,9 @@ struct WorldEntity {
 };
 constexpr uint8_t WORLD_PED = 1, WORLD_VEHICLE = 2;
 constexpr uint8_t WORLD_DEAD = 1, WORLD_SHOOTING = 2, WORLD_SIREN = 4;
+constexpr uint8_t WORLD_AT_SENDER = 8;     // fighting the sender's own player
+constexpr uint8_t WORLD_AT_RECEIVER = 16;  // fighting the receiver's character (its body in the sender's game)
+// The host sends its people and traffic; the guest, near the host, only the police after it (they live in its game).
 struct InfoPacket {
     char name[NAME_MAX];  // the host's name
     uint8_t players;      // in the session, host included

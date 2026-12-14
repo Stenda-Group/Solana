@@ -124,35 +124,39 @@ void loadSettings() {
 // ---------------------------------------------------------------------------
 // HUD texts (the five languages of the app)
 // ---------------------------------------------------------------------------
-enum Text { T_WAITING, T_CALLING, T_CONNECTED, T_PARTNER, T_HINT, T_HELP, T_UNKNOWN, T_NOBODY, T_TAG_ON, T_TAG_OFF, T_KEY, T_CHEATS_ON, T_CHEATS_OFF, T_COUNT };
+enum Text { T_WAITING, T_CALLING, T_CONNECTED, T_PARTNER, T_HINT, T_HELP, T_UNKNOWN, T_NOBODY, T_TAG_ON, T_TAG_OFF, T_KEY, T_CHEATS_ON, T_CHEATS_OFF, T_WORLD_ON, T_WORLD_OFF, T_ACCOMPLICE, T_COUNT };
 const char* const TEXTS[][T_COUNT] = {
     // en
     {"hosting on port %d - waiting for your partner", "calling %s:%d", "connected", "Partner",
      "Enter: message your partner · /help · Esc: close",
      "/tp go to your partner · /status · /tag name above the head · /clear · /wanted 0-5",
      "unknown command: %s", "no partner connected", "name above the head: shown", "name above the head: hidden",
-     "F6: console", "the host lets you use the F4 menu", "F4 menu: the host has not allowed it"},
+     "F6: console", "the host lets you use the F4 menu", "F4 menu: the host has not allowed it",
+     "shared world: you see the host's people and traffic", "too far from the host: your own town", "accomplice: the police are after you too"},
     // fr
     {"h\xC3\xB4te sur le port %d - en attente de ton partenaire", "appel de %s:%d", "connect\xC3\xA9", "Partenaire",
      "Entrée : message au partenaire · /help · Échap : fermer",
      "/tp rejoindre le partenaire · /status état · /tag nom au-dessus de la tête · /clear effacer · /wanted 0-5",
      "commande inconnue : %s", "aucun partenaire connecté", "nom au-dessus de la tête : affiché",
      "nom au-dessus de la tête : masqué", "F6 : console",
-     "l’hôte t’autorise le menu F4", "menu F4 : l’hôte ne te l’a pas autorisé"},
+     "l’hôte t’autorise le menu F4", "menu F4 : l’hôte ne te l’a pas autorisé",
+     "monde partagé : tu vois les passants et la circulation de l’hôte", "trop loin de l’hôte : ta propre ville", "complice : la police te recherche aussi"},
     // es
     {"anfitri\xC3\xB3n en el puerto %d - esperando a tu compa\xC3\xB1" "ero", "llamando a %s:%d", "conectado", "Compa\xC3\xB1" "ero",
      "Intro: mensaje a tu compañero · /help · Esc: cerrar",
      "/tp ir con tu compañero · /status estado · /tag nombre sobre la cabeza · /clear borrar · /wanted 0-5",
      "comando desconocido: %s", "ningún compañero conectado", "nombre sobre la cabeza: visible",
      "nombre sobre la cabeza: oculto", "F6: consola",
-     "el anfitrión te permite el menú F4", "menú F4: el anfitrión no lo ha permitido"},
+     "el anfitrión te permite el menú F4", "menú F4: el anfitrión no lo ha permitido",
+     "mundo compartido: ves la gente y el tráfico del anfitrión", "demasiado lejos del anfitrión: tu propia ciudad", "cómplice: la policía también te busca"},
     // it
     {"host sulla porta %d - in attesa del tuo compagno", "chiamata a %s:%d", "connesso", "Compagno",
      "Invio: messaggio al compagno · /help · Esc: chiudi",
      "/tp raggiungi il compagno · /status stato · /tag nome sopra la testa · /clear cancella · /wanted 0-5",
      "comando sconosciuto: %s", "nessun compagno connesso", "nome sopra la testa: visibile",
      "nome sopra la testa: nascosto", "F6: console",
-     "l’host ti consente il menu F4", "menu F4: l’host non lo ha consentito"},
+     "l’host ti consente il menu F4", "menu F4: l’host non lo ha consentito",
+     "mondo condiviso: vedi i passanti e il traffico dell’host", "troppo lontano dall’host: la tua città", "complice: la polizia cerca anche te"},
     // ru
     {"\xD1\x85\xD0\xBE\xD1\x81\xD1\x82, \xD0\xBF\xD0\xBE\xD1\x80\xD1\x82 %d - \xD0\xBE\xD0\xB6\xD0\xB8\xD0\xB4\xD0\xB0\xD0\xBD\xD0\xB8\xD0\xB5 "
      "\xD0\xBF\xD0\xB0\xD1\x80\xD1\x82\xD0\xBD\xD1\x91\xD1\x80\xD0\xB0",
@@ -161,7 +165,8 @@ const char* const TEXTS[][T_COUNT] = {
      "Enter: сообщение партнёру · /help · Esc: закрыть",
      "/tp к партнёру · /status состояние · /tag имя над головой · /clear очистить · /wanted 0-5",
      "неизвестная команда: %s", "партнёр не подключён", "имя над головой: показано", "имя над головой: скрыто",
-     "F6: консоль", "хост разрешил тебе меню F4", "меню F4: хост не разрешил"},
+     "F6: консоль", "хост разрешил тебе меню F4", "меню F4: хост не разрешил",
+     "общий мир: ты видишь прохожих и транспорт хоста", "слишком далеко от хоста: твой собственный город", "сообщник: полиция ищет и тебя"},
 };
 
 const char* tr(Text t) {
@@ -434,9 +439,9 @@ DWORD WINAPI receiveThread(LPVOID) {
             HitPacket p;
             memcpy(&p, buf + sizeof(PacketHeader), sizeof(p));
             if (p.amount == 0 || p.amount > 1000) continue;
-            if (p.target == 0) { if (g_peer.hits.size() < 16) g_peer.hits.push_back(p); }
-            else if (S.host) queueWorldHit(p);
-        } else if (h.type == PACKET_WORLD && !S.host) {
+            if (p.target == 0 || p.target == HIT_YOUR_CAR) { if (g_peer.hits.size() < 16) g_peer.hits.push_back(p); }
+            else queueWorldHit(p);
+        } else if (h.type == PACKET_WORLD) {
             receiveWorld(buf + sizeof(PacketHeader), n - (int)sizeof(PacketHeader), t);
         } else if (h.type == PACKET_BYE) {
             logf("partner left");
@@ -479,6 +484,7 @@ struct View {
     uint64_t model = 0;
     uint32_t color = 0xFFFFFFFF;
     float x, y, z, heading, pitch = 0, roll = 0;
+    float vx = 0, vy = 0, vz = 0;  // m/s, from the poses on either side of the moment shown
     uint8_t flags = 0;
     uint64_t vehicle = 0;
     uint32_t weapon = 0;
@@ -505,6 +511,8 @@ View partnerView() {
         if (q[i].peerTime <= target && target <= q[i + 1].peerTime) { a = &q[i]; b = &q[i + 1]; }
     if (a && b) {
         float k = (float)((target - a->peerTime) / (b->peerTime - a->peerTime));
+        float dt = (float)((b->peerTime - a->peerTime) / 1000.0);
+        v.vx = (b->x - a->x) / dt; v.vy = (b->y - a->y) / dt; v.vz = (b->z - a->z) / dt;
         v.x = a->x + (b->x - a->x) * k;
         v.y = a->y + (b->y - a->y) * k;
         v.z = a->z + (b->z - a->z) * k;
@@ -519,6 +527,7 @@ View partnerView() {
         const Snapshot& d = q.back();
         double dt = d.peerTime - p.peerTime;
         float k = dt > 0 ? (float)(std::min(target - d.peerTime, 250.0) / dt) : 0.f;
+        if (dt > 0) { v.vx = (float)((d.x - p.x) / (dt / 1000.0)); v.vy = (float)((d.y - p.y) / (dt / 1000.0)); v.vz = (float)((d.z - p.z) / (dt / 1000.0)); }
         v.x = d.x + (d.x - p.x) * k;
         v.y = d.y + (d.y - p.y) * k;
         v.z = d.z + (d.z - p.z) * k;
@@ -548,6 +557,7 @@ double g_nextSpawnTry = 0;
 Vehicle g_car;
 uint64_t g_carModel = 0;
 bool g_seated = false;
+bool g_riding = false;     // the body sits in OUR vehicle (the partner rides with us)
 uint32_t g_bodyWeapon = 0;
 bool g_bodyHunted = false;  // in the player's relationship group, for the police  // what the body holds, as last asked
 double g_nextArmTry = 0;
@@ -555,7 +565,7 @@ double g_nextArmTry = 0;
 // The partner's weapon in the body's hands. Given the way the game's weapon cheats give one (ViceHook's giveWeapon),
 // then drawn; bare hands put it away.
 void arm(const View& v) {
-    if (!g_body.valid() || !g_bodyVisible || g_seated || v.weapon == g_bodyWeapon || nowMs() < g_nextArmTry) return;
+    if (!g_body.valid() || !g_bodyVisible || g_seated || g_riding || v.weapon == g_bodyWeapon || nowMs() < g_nextArmTry) return;
     if (v.weapon) {
         if (!giveWeapon(g_body, v.weapon)) {
             logf("the game refused the partner's weapon 0x%08X; retrying in 5 s", v.weapon);
@@ -571,12 +581,12 @@ void arm(const View& v) {
     g_bodyWeapon = v.weapon;
 }
 
-// While both are wanted, this game's police go after the partner's character too: it joins the player's
-// relationship group, the one they hunt, and leaves it once the level is back to 0.
-// shortcut: the body is invincible, so police shots hurt no one; passing hits back to the real partner comes later
-void hunted(Ped me) {
+// While both are wanted (each by their own crimes, or one as the other's accomplice), this game's police go after
+// the partner's character too: it joins the player's relationship group, the one they hunt, and leaves it once
+// either is clear. A partner wanted alone is left alone here: their police are in their own game.
+void hunted(Ped me, const View& v) {
     if (!g_body.valid()) return;
-    bool want = PLAYER::GET_PLAYER_WANTED_LEVEL(me) > 0;
+    bool want = PLAYER::GET_PLAYER_WANTED_LEVEL(me) > 0 && v.wanted > 0;
     if (want == g_bodyHunted) return;
     PED::SET_PED_RELATIONSHIP_GROUP_HASH(g_body, want ? PED::GET_PED_RELATIONSHIP_GROUP_HASH(me)
                                                       : PED::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH(g_body));
@@ -623,8 +633,24 @@ void removeEntity(Entity& e) {
     e = Entity{};
 }
 
+bool g_carWrecked = false;
+int g_carHealth = -1;     // the partner car's health as last read (vehicleHit)
+float g_carBody = 1; // the partner's car blew up in their game, and so did our copy
+
+// Our own player, if sitting in the partner's car (riding with them): out of it before it goes.
+void stepOutOf(Vehicle car) {
+    Ped me = PLAYER::PLAYER_PED_ID();
+    if (!PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) || PED::GET_VEHICLE_PED_IS_USING(me, FALSE) != car) return;
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(car, FALSE);
+    float h = ENTITY::GET_ENTITY_HEADING(car) * 3.14159265f / 180.f;
+    at.x += std::cos(h) * 2.2f; at.y += std::sin(h) * 2.2f;  // beside the car, on the right
+    ENTITY::SET_ENTITY_COORDS(me, at, FALSE, FALSE, FALSE, FALSE, 0.0f);
+    logf("the partner's car went: we stepped out of it");
+}
+
 void leaveCar() {
     if (!g_car.valid()) return;
+    stepOutOf(g_car);
     // Out of the seat first: hidden with the car, the body would stay in it, invisible, with its name floating.
     // Moving a seated ped by SET_ENTITY_COORDS takes it out of the seat (the game has a KEEP_VEHICLE variant for that).
     if (g_body.valid()) {
@@ -639,7 +665,7 @@ void leaveCar() {
         }
     }
     removeEntity(g_car);  // shortcut: the car goes with the partner who leaves it; a parked car would need its own sync
-    g_seated = false;
+    g_seated = g_carWrecked = false;
     logf("partner left their vehicle");
 }
 
@@ -656,6 +682,7 @@ void hideBody() {
 // SET_ENTITY_MAX_HEALTH does nothing here (the max stayed 200 whatever was asked, 14/12/2026), so a shot that takes
 // more than a full health kills the body: the hit goes all the same, and a new body is made.
 bool g_bodyDead = false;
+double g_bodyShownAt = 0;  // hits are not counted in the first moments (bodyHits)
 
 void prepareBody(Ped p) {
     PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(p, TRUE);
@@ -665,6 +692,50 @@ void prepareBody(Ped p) {
     // shortcut: a hot reload (Insert) leaves the previous body standing there until the game restarts; ViceHook
     // tells a plugin nothing when it unloads it. Delete it there once it does.
     ENTITY::FREEZE_ENTITY_POSITION(p, TRUE);
+}
+
+// A copied vehicle follows where the real one is by its speed, not by being put there: it stays a physical car,
+// that one can bump into and ride in. Its speed is the real one's plus what closes the gap on the ground in a
+// quarter second;
+// more than 4 m off (a teleport, a crash undone), it is put back in place.
+void steer(Entity car, const Vector3& pos, float pitch, float roll, float heading, float vx, float vy, float vz) {
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(car, FALSE), rot, vel;
+    rot.x = pitch; rot.y = roll; rot.z = heading;
+    float dx = pos.x - at.x, dy = pos.y - at.y, dz = pos.z - at.z;
+    if (dx * dx + dy * dy + dz * dz > 16.f) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(car, pos, FALSE, FALSE, FALSE, -1.0f), dx = dy = 0;
+    // Height is left to the game's physics (wheels on its own ground): pulling it up fought gravity.
+    vel.x = vx + dx * 4.f; vel.y = vy + dy * 4.f; vel.z = vz;
+    ENTITY::SET_ENTITY_ROTATION(car, rot, 2, TRUE);
+    ENTITY::SET_ENTITY_VELOCITY(car, vel);
+}
+
+// Health a copied vehicle lost since it was last read. It cannot be healed: SET_ENTITY_HEALTH does nothing on a
+// vehicle (600 asked, 1000 read back; 14/12/2026). So the copy keeps its dents and, wrecked here first, is made
+// again while the real one lives. Bullets wear the body only (8 on a roof: body 1 -> 0.96, health still 1000), a
+// crash the health: the larger of the two counts, the body in thousandths, as damageVehicle takes it back.
+int vehicleHit(Vehicle car, int& last, float& lastBody) {
+    int h = ENTITY::GET_ENTITY_HEALTH(car), full = std::max(1, ENTITY::GET_ENTITY_MAX_HEALTH(car, FALSE));
+    float body = VEHICLE::GET_VEHICLE_BODY_HEALTH(car);
+    int lost = last < 0 ? 0 : std::max(last - h, (int)((lastBody - body) * full));
+    last = h;
+    lastBody = body;
+    return std::max(0, lost);
+}
+
+// A hit on a real vehicle, sent from the other game: its body takes it, and at 0 the vehicle blows up.
+// The engine is left alone: SET_VEHICLE_ENGINE_HEALTH does not take the scale its GET reads (0.5 set on a new
+// car killed it within 3 s, 700 read back as 1; 14/12/2026), while the body's set and get agree.
+void damageVehicle(Vehicle car, int amount, Entity by) {
+    if (!car.valid() || !ENTITY::DOES_ENTITY_EXIST(car) || ENTITY::IS_ENTITY_DEAD(car)) return;
+    int full = std::max(1, ENTITY::GET_ENTITY_MAX_HEALTH(car, FALSE));
+    float body = VEHICLE::GET_VEHICLE_BODY_HEALTH(car), left = body - (float)amount / full;
+    if (left <= 0.f) {
+        VEHICLE::EXPLODE_VEHICLE(car, TRUE, FALSE, by);
+        logf("a vehicle took %d in the partner's game: destroyed", amount);
+        return;
+    }
+    VEHICLE::SET_VEHICLE_BODY_HEALTH(car, left);
+    logf("a vehicle took %d in the partner's game: body %.2f -> %.2f", amount, body, left);
 }
 
 // In a vehicle: the same model, driven by the partner's poses, with the body at the wheel.
@@ -680,20 +751,60 @@ void drive(const View& v, const Vector3& pos) {
         }
         g_car = c;
         g_carModel = v.vehicle;
-        ENTITY::SET_ENTITY_INVINCIBLE(c, TRUE);
+        g_carHealth = -1;
+        VEHICLE::SET_VEHICLE_ENGINE_ON(c, TRUE, TRUE, FALSE);
+        // The driver's door stays shut: a player opening it would pull the partner's body out of the seat.
+        VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(c, 0, 2);
         logf("partner vehicle created (model 0x%016llX)", (unsigned long long)v.vehicle);
     }
     if (!g_seated) {
         if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
         ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
         PED::SET_PED_INTO_VEHICLE(g_body, g_car, -1);
-        ENTITY::FREEZE_ENTITY_POSITION(g_car, TRUE);  // placed each frame, like the body on foot
         g_seated = true;
     }
-    Vector3 rot;
-    rot.x = v.pitch; rot.y = v.roll; rot.z = v.heading;
-    ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_car, pos, FALSE, FALSE, FALSE, -1.0f);
-    ENTITY::SET_ENTITY_ROTATION(g_car, rot, 2, TRUE);
+    if ((v.flags & POSE_WRECKED) && !g_carWrecked) {  // blew up in their game
+        VEHICLE::EXPLODE_VEHICLE(g_car, TRUE, FALSE, Entity{});
+        g_carWrecked = true;
+        logf("the partner's vehicle blew up");
+    }
+    if (g_carWrecked) return;
+    steer(g_car, pos, v.pitch, v.roll, v.heading, v.vx, v.vy, v.vz);
+    // Hits on it go to the real one (from the host's game: all of them; from the guest's: the guest's own).
+    bool mine = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(g_car, PLAYER::PLAYER_PED_ID(), TRUE, FALSE);
+    int lost = vehicleHit(g_car, g_carHealth, g_carBody);
+    if (lost > 0 && (S.host || mine)) {
+        HitPacket hp{};
+        hp.amount = (uint32_t)std::min(lost, 1000);
+        hp.target = HIT_YOUR_CAR;
+        send(&hp, sizeof(hp), PACKET_HIT);
+    }
+    ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(g_car);
+}
+
+// The partner sits in our own vehicle: the body takes that seat.
+void rideWith(Vehicle mine, int seat) {
+    if (g_car.valid()) leaveCar();
+    static double nextTry = 0;
+    if (ENTITY::IS_ENTITY_DEAD(mine) || nowMs() < nextTry) return;  // a wreck takes no one; a refused seat waits
+    if (!g_riding || !PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE)) {
+        nextTry = nowMs() + 1000;
+        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
+        ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
+        PED::SET_PED_INTO_VEHICLE(g_body, mine, seat);
+        g_riding = true;
+        logf("partner rides with us (seat %d)", seat);
+    }
+}
+
+void stopRiding(const Vector3& pos) {
+    if (!g_riding) return;
+    if (g_body.valid()) {
+        ENTITY::SET_ENTITY_COORDS(g_body, pos, FALSE, FALSE, FALSE, FALSE, 0.0f);  // out of the seat
+        ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE);
+    }
+    g_riding = false;
+    logf("partner got out of our vehicle");
 }
 
 void follow(const View& v) {
@@ -719,7 +830,7 @@ void follow(const View& v) {
             PED::SET_PED_CAN_RAGDOLL(g_body, TRUE);
             ENTITY::SET_ENTITY_HEALTH(g_body, 0, Entity{}, FALSE, FALSE);
             g_bodyDead = true;
-            g_walking = false;
+            g_walking = g_riding = false;
             logf("partner died");
         }
         return;
@@ -727,7 +838,7 @@ void follow(const View& v) {
     if (g_bodyDead || (g_body.valid() && PED::IS_PED_DEAD_OR_DYING(g_body, TRUE))) {
         logf("partner is back: a new body");
         removeEntity(g_body);
-        g_bodyDead = g_bodyVisible = g_walking = false;
+        g_bodyDead = g_bodyVisible = g_walking = g_riding = false;
     }
     if (!g_body.valid()) {
         if (nowMs() < g_nextSpawnTry) return;
@@ -750,25 +861,26 @@ void follow(const View& v) {
         ENTITY::SET_ENTITY_VISIBLE(g_body, TRUE);
         ENTITY::SET_ENTITY_COLLISION(g_body, TRUE, TRUE, TRUE);
         g_bodyVisible = true;
+        g_bodyShownAt = nowMs();
         logf("partner body shown");
     }
+    if (v.flags & POSE_IN_YOUR_CAR) {  // riding in our vehicle; if we have just left it, shown where they are
+        Ped me = PLAYER::PLAYER_PED_ID();
+        Vehicle mine = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
+        if (mine.valid()) { rideWith(mine, ((v.flags >> POSE_SEAT_SHIFT) & 15) - 2); return; }
+    }
+    stopRiding(pos);
     if (v.vehicle) { drive(v, pos); return; }
     if (g_car.valid()) {
         leaveCar();
         ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE);
     }
-    // The partner's speed, from the poses shown (smoothed: 20 a second, each a little noisy).
-    static Vector3 prev;
-    static double prevT = 0, nextTask = 0;
+    // The partner's speed, between the two poses around the moment shown (lightly smoothed: each is a little noisy).
+    static double nextTask = 0;
     static float vx = 0, vy = 0;
     double t = nowMs();
-    if (prevT > 0 && t > prevT) {
-        float dt = (float)((t - prevT) / 1000.0), k = 0.2f;
-        vx += ((pos.x - prev.x) / dt - vx) * k;
-        vy += ((pos.y - prev.y) / dt - vy) * k;
-    }
-    prev = pos;
-    prevT = t;
+    vx += (v.vx - vx) * 0.3f;
+    vy += (v.vy - vy) * 0.3f;
     float speed = std::sqrt(vx * vx + vy * vy);
     Vector3 at = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
     float gap = std::sqrt((at.x - pos.x) * (at.x - pos.x) + (at.y - pos.y) * (at.y - pos.y));
@@ -901,7 +1013,7 @@ void draw(const View& v, const Vector3& me) {
     wasPresent = v.present;
     // The card shows for a few seconds when something changes (and while the console is open), never all the time:
     // anything drawn keeps ViceHook's overlay window over the game and repainted, which costs frames.
-    std::string news = std::to_string(v.present) + v.name + "/" + std::to_string(v.wanted);
+    std::string news = std::to_string(v.present) + v.name;
     if (news != lastNews) cardUntil = std::max(cardUntil, t + 6000), lastNews = news;
 
     char status[160];
@@ -945,11 +1057,6 @@ void draw(const View& v, const Vector3& me) {
     drawText(title, x + 0.012f * k, y + 0.0235f, 0.0135f, fade(C_WHITE, ease), 0);
     drawText(detail, x + 0.012f * k, y + 0.0385f, 0.0098f, fade(v.present ? C_GREEN : C_GREY, ease), 0);
     if (metres[0]) drawText(metres, x + w - 0.010f * k, y + 0.0265f, 0.0155f, fade(C_WHITE, ease), 2);
-    if (v.present && v.wanted > 0) {  // their wanted level, as stars
-        std::string stars;
-        for (int i = 0; i < v.wanted; ++i) stars += "★";
-        drawText(stars.c_str(), x + w - 0.010f * k, y + 0.0405f, 0.0095f, fade(0xFFD23FFF, ease), 2);
-    }
 
     // Bottom line: grey while waiting, orange to red once the partner is there. Still: nothing here moves on its own.
     float track = w - 2 * r * k, tx = x + r * k, ty = y + h - 0.0022f;
@@ -976,11 +1083,6 @@ void draw(const View& v, const Vector3& me) {
             const uint32_t tag = (v.color & 0xFFFFFF00) | 0xD0;
             drawText(v.name.c_str(), sx + 0.0008f * k, sy - 0.0142f, 0.015f, 0x00000080, 1);
             drawText(v.name.c_str(), sx, sy - 0.015f, 0.015f, tag, 1);  // the colour they chose
-            if (v.wanted > 0) {
-                std::string stars;
-                for (int i = 0; i < v.wanted; ++i) stars += "★";
-                drawText(stars.c_str(), sx, sy - 0.0005f, 0.011f, 0xFFD23FD0, 1);
-            }
         }
     }
     drawConsole(k);  // last: above the name tag
@@ -1027,9 +1129,13 @@ void runLine(const std::string& line, const View& v) {
     }
 }
 
-// The host's game is the referee of what both share. Wanted level: a crime by either puts both at its level, and
-// only the host's game lets it drop, so the guest cannot shake the police off alone. Clock: the guest takes the host's.
-int g_lastGuestWanted = 0, g_lastHostWanted = -1;
+// Wanted levels are each player's own: a crime raises only its author's, and the partner does not see it (only the
+// police it brings, in the shared world). An accomplice shares it: while the police are after one, the other in the
+// same vehicle or within ACCOMPLICE_M rises to that level, and the police of both games then hunt both (hunted).
+// Each game decides for its own player only, from the partner's level and where they are. The clock stays the host's.
+float dist2(const Vector3& a, float x, float y) { return (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y); }
+bool isCopy(const Entity& e);
+constexpr float ACCOMPLICE_M = 12.f;
 bool g_clockTaken = false;
 
 void setWanted(Ped me, int level) {
@@ -1037,35 +1143,33 @@ void setWanted(Ped me, int level) {
     if (level > 0) PLAYER::VI_RAISE_PLAYER_WANTED_LEVEL(me, level);  // as ViceMenu sets it
 }
 
-void shareWorld(Ped me) {
+bool together(Ped me, const View& v) {
+    if (!v.posed) return false;
+    if (g_riding) return true;  // they sit in our car
+    if (g_car.valid() && PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) && PED::GET_VEHICLE_PED_IS_USING(me, FALSE) == g_car)
+        return true;  // we sit in theirs
+    Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
+    float dz = at.z - v.z;
+    return dist2(at, v.x, v.y) + dz * dz < ACCOMPLICE_M * ACCOMPLICE_M;
+}
+
+void shareWorld(Ped me, const View& v) {
     int theirs, hour, minute;
     {
         std::lock_guard<std::mutex> l(g_peerLock);
         if (!g_peer.known || nowMs() - g_peer.lastPacket > PEER_TIMEOUT_MS) {
-            g_lastGuestWanted = 0, g_lastHostWanted = -1, g_clockTaken = false;
+            g_clockTaken = false;
             return;
         }
         theirs = g_peer.wanted, hour = g_peer.hour, minute = g_peer.minute;
     }
     int mine = PLAYER::GET_PLAYER_WANTED_LEVEL(me);
-    if (S.host) {
-        // Only a rise counts: the guest's level falls back to ours by itself, and that must not raise us again.
-        if (theirs > g_lastGuestWanted && theirs > mine) {
-            setWanted(me, theirs);
-            logf("partner's crime: wanted level %d for both", theirs);
-        }
-        g_lastGuestWanted = theirs;
-        return;
+    if (theirs > mine && !PED::IS_PED_DEAD_OR_DYING(me, TRUE) && together(me, v)) {
+        setWanted(me, theirs);
+        logf("accomplice: wanted level %d, as the partner's", theirs);
+        if (mine == 0) showNotification(tr(T_ACCOMPLICE));
     }
-    // Guest: the host's level wins when it changes, and whenever ours is lower (no escaping alone). Ours stays above
-    // it only while the host has not yet answered our own crime.
-    if (theirs != g_lastHostWanted || mine < theirs) {
-        if (mine != theirs) {
-            setWanted(me, theirs);
-            logf("wanted level %d, as in the host's game", theirs);
-        }
-        g_lastHostWanted = theirs;
-    }
+    if (S.host) return;
     if (hour >= 0) {
         int gap = std::abs((CLOCK::GET_CLOCK_HOURS() * 60 + CLOCK::GET_CLOCK_MINUTES()) - (hour * 60 + minute));
         if (std::min(gap, 1440 - gap) > 2) {  // a few minutes of drift between packets is no reason to jump
@@ -1098,7 +1202,6 @@ const float WORLD_SHARED = 160.f;  // guest: closer than this to the host, the h
 const int WORLD_MAX = 90;          // records in one round of the list
 const double WORLD_DELAY_MS = 150; // copies are shown this late, so that two lists frame the moment shown
 
-float dist2(const Vector3& a, float x, float y) { return (a.x - x) * (a.x - x) + (a.y - y) * (a.y - y); }
 
 // GET_PED_NEARBY_PEDS / GET_PED_NEARBY_VEHICLES (read in game on 14/12/2026): unlike GTA V's, they do not fill the
 // caller's array. The game makes a script array of its own and writes its address in the first cell given. That
@@ -1153,19 +1256,40 @@ uint32_t weaponOf(Ped p) {
     return held == WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(p) ? 0 : held;
 }
 
-void sendWorld(Ped me, const View& v) {
+// The police's relationship group: GTA V's hash of "COP". GET_HASH_KEY("COP") gives another value in GTA VI
+// (0xCDD87022), but the officer who came for a wanted player was in this one (14/12/2026).
+constexpr Hash COP_GROUP = 0xA49E591C;
+
+bool isPolice(Entity e) {
+    if (ENTITY::IS_ENTITY_A_VEHICLE(e)) {
+        if (VEHICLE::IS_VEHICLE_SIREN_ON(e)) return true;
+        Ped d = VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1);
+        return d.valid() && PED::GET_PED_RELATIONSHIP_GROUP_HASH(d) == COP_GROUP;
+    }
+    return PED::GET_PED_RELATIONSHIP_GROUP_HASH(e) == COP_GROUP;
+}
+
+// The host sends what lives around it; the guest only its police while it is wanted (policeOnly): its people and
+// traffic are the host's, but the police after it are its game's, and the host must see them come for it.
+void sendWorld(Ped me, const View& v, bool policeOnly) {
     double t = nowMs();
     Vector3 at = ENTITY::GET_ENTITY_COORDS(me, FALSE);
-    if (std::sqrt(dist2(at, v.x, v.y)) > WORLD_SHARED + 40.f) return;  // the guest is on its own
+    if (std::sqrt(dist2(at, v.x, v.y)) > WORLD_SHARED + 40.f) return;  // each on their own
     static Entity found[256];
     int n = nearby(me, false, found, 128);
     n += nearby(me, true, found + n, 128);
     static WorldEntity recs[WORLD_MAX];
     int count = 0;
+    // Our own vehicle and whoever sits in it travel with our pose (the guest's copy of it): not twice.
+    Vehicle mine = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
+    Ped aboard[9];
+    for (int st = -1; st < 8; ++st) aboard[st + 1] = mine.valid() ? VEHICLE::GET_PED_IN_VEHICLE_SEAT(mine, st) : Ped{};
     for (int i = 0; i < n && count < WORLD_MAX; ++i) {
         Entity e = found[i];
         if (e == me || e == g_body || e == g_car || !ENTITY::DOES_ENTITY_EXIST(e)) continue;
-        if (ENTITY::IS_ENTITY_A_MISSION_ENTITY(e)) continue;  // the story's and ours (a saved car): each game its own
+        if (mine.valid() && (e == mine || std::find(aboard, aboard + 9, e) != aboard + 9)) continue;
+        if (isCopy(e) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(e)) continue;  // the story's and ours: each game its own
+        if (policeOnly && !isPolice(e)) continue;
         bool isVeh = ENTITY::IS_ENTITY_A_VEHICLE(e);
         // A parked car stays each game's own, so that the guest can take one: only what is driven or occupied goes.
         if (isVeh && !VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0 &&
@@ -1189,6 +1313,8 @@ void sendWorld(Ped me, const View& v) {
             else {
                 r.weapon = weaponOf(e);
                 if (r.weapon && PED::IS_PED_SHOOTING(e)) r.flags |= WORLD_SHOOTING;
+                if (PED::IS_PED_IN_COMBAT(e, me)) r.flags |= WORLD_AT_SENDER;  // whom it fights: the copy aims there
+                else if (g_body.valid() && PED::IS_PED_IN_COMBAT(e, g_body)) r.flags |= WORLD_AT_RECEIVER;
             }
             if (PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE)) {
                 Vehicle car = PED::GET_VEHICLE_PED_IS_USING(e, FALSE);
@@ -1220,7 +1346,7 @@ void sendWorld(Ped me, const View& v) {
     }
 }
 
-// The guest's hits on our people: applied to the real one, as done by the guest's character in our game.
+// The partner's hits on what we sent (for the guest: its police): applied to the real one, as done by their character.
 void applyWorldHits() {
     std::deque<HitPacket> hits;
     {
@@ -1230,7 +1356,9 @@ void applyWorldHits() {
     for (const HitPacket& hp : hits) {
         for (const Tracked& k : g_tracked) {
             if (k.id != hp.target) continue;
-            if (!ENTITY::DOES_ENTITY_EXIST(k.e) || !ENTITY::IS_ENTITY_A_PED(k.e) || PED::IS_PED_DEAD_OR_DYING(k.e, TRUE)) break;
+            if (!ENTITY::DOES_ENTITY_EXIST(k.e)) break;
+            if (ENTITY::IS_ENTITY_A_VEHICLE(k.e)) { damageVehicle(k.e, (int)hp.amount, g_body); break; }
+            if (!ENTITY::IS_ENTITY_A_PED(k.e) || PED::IS_PED_DEAD_OR_DYING(k.e, TRUE)) break;
             int h = ENTITY::GET_ENTITY_HEALTH(k.e);
             ENTITY::SET_ENTITY_HEALTH(k.e, h > (int)hp.amount ? h - (int)hp.amount : 0, g_body, FALSE, FALSE);
             logf("partner hit one of our people (#%u): health %d -> %d", hp.target, h, ENTITY::GET_ENTITY_HEALTH(k.e));
@@ -1248,6 +1376,7 @@ void queueWorldHit(const HitPacket& p) {  // receive thread
 struct CopySnap {
     double time;  // host clock
     float x, y, z, heading, pitch, roll;
+    float vx = 0, vy = 0, vz = 0;  // filled for the pose shown: m/s between the two lists around it
 };
 struct Copy {
     uint16_t id = 0;
@@ -1260,11 +1389,12 @@ struct Copy {
     std::deque<CopySnap> snaps;
     // the fiber's side
     Entity e;
-    bool dead = false, walking = false, seated = false;
+    bool dead = false, walking = false, seated = false, siren = false;
     uint32_t armed = 0;
     float vx = 0, vy = 0;
-    Vector3 prev;
-    double prevT = 0, nextTask = 0, nextShot = 0, downAt = 0;
+    double nextTask = 0, nextShot = 0, downAt = 0;
+    int health = -1;  // a vehicle's, as last read (vehicleHit)
+    float body = 1;
 };
 std::vector<Copy> g_copies;   // the fiber's own list
 std::vector<WorldEntity> g_worldIn;  // received, for the fiber (under g_peerLock)
@@ -1298,6 +1428,7 @@ Copy* copyOf(uint16_t id) {
 
 void dropCopy(Copy& c) {
     if (c.e.valid()) removeEntity(c.e);
+    c.health = -1;
 }
 
 void dropAllCopies() {
@@ -1320,9 +1451,14 @@ bool copyPose(const Copy& c, double target, CopySnap& out) {
             float k = b.time > a.time ? (float)((target - a.time) / (b.time - a.time)) : 1.f;
             out = {target, a.x + (b.x - a.x) * k, a.y + (b.y - a.y) * k, a.z + (b.z - a.z) * k,
                    lerpAngle(a.heading, b.heading, k), lerpAngle(a.pitch, b.pitch, k), lerpAngle(a.roll, b.roll, k)};
+            if (b.time > a.time) {
+                float dt = (float)((b.time - a.time) / 1000.0);
+                out.vx = (b.x - a.x) / dt; out.vy = (b.y - a.y) / dt; out.vz = (b.z - a.z) / dt;
+            }
             return true;
         }
     out = target < q.front().time ? q.front() : q.back();
+    out.vx = out.vy = out.vz = 0;  // past the last list: it waits there rather than drive on blind
     return true;
 }
 
@@ -1331,10 +1467,10 @@ void prepareCopy(Copy& c) {
         PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS(c.e, TRUE);  // the host's game decides what they do
         PED::SET_PED_CAN_RAGDOLL(c.e, FALSE);
         PED::SET_PED_CAN_RAGDOLL_FROM_PLAYER_IMPACT(c.e, FALSE);
+        ENTITY::FREEZE_ENTITY_POSITION(c.e, TRUE);
     } else {
-        ENTITY::SET_ENTITY_INVINCIBLE(c.e, TRUE);  // shortcut: vehicles take no damage from the guest
+        VEHICLE::SET_VEHICLE_ENGINE_ON(c.e, TRUE, TRUE, FALSE);  // physical: steered by its speed (steer)
     }
-    ENTITY::FREEZE_ENTITY_POSITION(c.e, TRUE);
     ENTITY::SET_ENTITY_VISIBLE(c.e, TRUE);
     ENTITY::SET_ENTITY_COLLISION(c.e, TRUE, TRUE, TRUE);
 }
@@ -1343,10 +1479,16 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
     Vector3 pos;
     pos.x = s.x; pos.y = s.y; pos.z = s.z;
     if (c.kind == WORLD_VEHICLE) {
-        Vector3 rot;
-        rot.x = s.pitch; rot.y = s.roll; rot.z = s.heading;
-        ENTITY::SET_ENTITY_COORDS_NO_OFFSET(c.e, pos, FALSE, FALSE, FALSE, -1.0f);
-        ENTITY::SET_ENTITY_ROTATION(c.e, rot, 2, TRUE);
+        if (c.dead) return;
+        steer(c.e, pos, s.pitch, s.roll, s.heading, s.vx, s.vy, s.vz);
+        bool siren = (c.flags & WORLD_SIREN) != 0;
+        if (siren != c.siren) {
+            // shortcut: GTA VI has no known native that switches a siren on; this one makes traffic give way, and
+            // may light it. Replace once SET_VEHICLE_SIREN is found (tracer, a police car in pursuit).
+            VEHICLE::SET_VEHICLE_ACT_AS_IF_HAS_SIREN_ON(c.e, siren);
+            AUDIO::SET_SIREN_WITH_NO_DRIVER(c.e, siren);
+            c.siren = siren;
+        }
         return;
     }
     if (c.dead) return;
@@ -1364,13 +1506,8 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
         ENTITY::SET_ENTITY_COORDS(c.e, pos, FALSE, FALSE, FALSE, FALSE, 0.0f);
         c.seated = false;
     }
-    if (c.prevT > 0 && t > c.prevT) {
-        float dt = (float)((t - c.prevT) / 1000.0), k = 0.2f;
-        c.vx += ((pos.x - c.prev.x) / dt - c.vx) * k;
-        c.vy += ((pos.y - c.prev.y) / dt - c.vy) * k;
-    }
-    c.prev = pos;
-    c.prevT = t;
+    c.vx += (s.vx - c.vx) * 0.3f;  // the real one's speed, from the host's lists, lightly smoothed
+    c.vy += (s.vy - c.vy) * 0.3f;
     float speed = std::sqrt(c.vx * c.vx + c.vy * c.vy);
     Vector3 at = ENTITY::GET_ENTITY_COORDS(c.e, FALSE);
     float gap = std::sqrt((at.x - pos.x) * (at.x - pos.x) + (at.y - pos.y) * (at.y - pos.y));
@@ -1393,10 +1530,12 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
         c.armed = c.weapon;
     }
     if ((c.flags & WORLD_SHOOTING) && c.armed && t >= c.nextShot) {
-        Vector3 to = ENTITY::GET_ENTITY_COORDS(me, FALSE), from = at;
+        // At whom the real one fights: us, or the partner (their body here); anyone else, straight ahead.
+        Entity aim = (c.flags & WORLD_AT_RECEIVER) ? Entity(me) : (c.flags & WORLD_AT_SENDER) && g_body.valid() ? Entity(g_body) : Entity{};
+        Vector3 to = aim.valid() ? ENTITY::GET_ENTITY_COORDS(aim, FALSE) : at, from = at;
         float h = s.heading * 3.14159265f / 180.f;
         float fx = -std::sin(h), fy = std::cos(h), tx = to.x - at.x, ty = to.y - at.y, tl = std::sqrt(tx * tx + ty * ty);
-        if (tl < 1.f || (fx * tx + fy * ty) / tl < 0.5f) {  // not facing us: straight ahead
+        if (!aim.valid() || tl < 1.f) {
             to.x = at.x + fx * 30.f; to.y = at.y + fy * 30.f; to.z = at.z;
         }
         from.x += fx * 0.6f; from.y += fy * 0.6f; from.z += 0.45f;
@@ -1408,9 +1547,22 @@ void showCopy(Copy& c, const CopySnap& s, Ped me, double t) {
 // Our hits on a copy go to the host; the copy itself keeps its health.
 // A copy killed outright here stays down until the host says whether the real one died; if not, it is made again.
 void copyHits(Copy& c, Ped me, double t) {
-    if (c.kind != WORLD_PED || c.dead || !c.e.valid()) return;
+    if (c.dead || !c.e.valid()) return;
     if (c.downAt > 0) {
         if (t - c.downAt > 1500) { dropCopy(c); c.downAt = 0; }  // the real one lived
+        return;
+    }
+    if (c.kind == WORLD_VEHICLE) {  // our share of the damage goes to the real one
+        bool mine = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(c.e, me, TRUE, FALSE);
+        int lost = vehicleHit(c.e, c.health, c.body);
+        if (lost > 0 && mine) {
+            HitPacket hp{};
+            hp.amount = (uint32_t)std::min(lost, 1000);
+            hp.target = c.id;
+            send(&hp, sizeof(hp), PACKET_HIT);
+        }
+        ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(c.e);
+        if (ENTITY::IS_ENTITY_DEAD(c.e)) c.downAt = t;  // wrecked here first: the host's word decides
         return;
     }
     bool mine = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(c.e, me, TRUE, FALSE), died;
@@ -1424,6 +1576,23 @@ void copyHits(Copy& c, Ped me, double t) {
     }
     ENTITY::CLEAR_ENTITY_LAST_DAMAGE_ENTITY(c.e);
     if (died) c.downAt = t;
+}
+
+void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const std::vector<uint32_t>& times, double offset);
+
+// The host: the guest's police, while it sends any, as copies here (no sweep: our town is the real one).
+void hostCopies(Ped me) {
+    double t = nowMs();
+    std::vector<WorldEntity> in;
+    std::vector<uint32_t> times;
+    double offset;
+    {
+        std::lock_guard<std::mutex> l(g_peerLock);
+        in.swap(g_worldIn);
+        times.swap(g_worldInTimes);
+        offset = g_worldOffset;
+    }
+    updateCopies(me, t, in, times, offset);
 }
 
 void guestWorld(Ped me, const View& v) {
@@ -1443,6 +1612,7 @@ void guestWorld(Ped me, const View& v) {
         g_worldOn = on;
         if (!on) dropAllCopies();
         logf(on ? "near the host: its people and traffic replace ours" : "away from the host: our own town again");
+        if (v.posed) showNotification(tr(on ? T_WORLD_ON : T_WORLD_OFF));
     }
     if (!on) return;
     // Our own town stops filling up, and what it made around us goes.
@@ -1458,9 +1628,11 @@ void guestWorld(Ped me, const View& v) {
         int n = nearby(me, false, found, 128);
         n += nearby(me, true, found + n, 128);
         Vehicle mine = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
+        bool wanted = PLAYER::GET_PLAYER_WANTED_LEVEL(me) > 0;
         for (int i = 0; i < n; ++i) {
             Entity e = found[i];
             if (e == me || e == mine || e == g_body || e == g_car || isCopy(e) || ENTITY::IS_ENTITY_A_MISSION_ENTITY(e)) continue;
+            if (wanted && isPolice(e)) continue;  // the police after us are ours to keep (and sent to the host)
             // People all go, cars only if driven or occupied: parked ones stay ours (the host does not send its own).
             // GET_ENTITY_POPULATION_TYPE is not GTA V's here (4, 5, 6 and 8 seen on 14/12/2026): the mission flag decides.
             if (ENTITY::IS_ENTITY_A_VEHICLE(e)) {
@@ -1471,7 +1643,11 @@ void guestWorld(Ped me, const View& v) {
             removeEntity(e);
         }
     }
-    // The host's list into our copies.
+    updateCopies(me, t, in, times, offset);
+}
+
+// The partner's list into our copies: the host's people and traffic for the guest, the guest's police for the host.
+void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const std::vector<uint32_t>& times, double offset) {
     for (size_t i = 0; i < in.size(); ++i) {
         const WorldEntity& r = in[i];
         Copy* c = copyOf(r.id);
@@ -1517,6 +1693,10 @@ void guestWorld(Ped me, const View& v) {
             prepareCopy(c);
             if (!c.e.valid()) continue;
         }
+        if ((c.flags & WORLD_DEAD) && !c.dead && c.kind == WORLD_VEHICLE) {  // destroyed in the host's game
+            VEHICLE::EXPLODE_VEHICLE(c.e, TRUE, FALSE, Entity{});
+            c.dead = true;
+        }
         if ((c.flags & WORLD_DEAD) && !c.dead && c.kind == WORLD_PED) {  // died in the host's game
             if (c.walking) TASK::CLEAR_PED_TASKS(c.e, FALSE, FALSE);
             ENTITY::FREEZE_ENTITY_POSITION(c.e, FALSE);
@@ -1532,9 +1712,14 @@ void guestWorld(Ped me, const View& v) {
 
 // Hits on the partner's body. In the host's game everything that hurts it counts (the host's police and people are
 // the real ones); in the guest's, only the guest's own hits (its police are not the real ones).
-// shortcut: the car the body sits in stays invincible, so shooting a driving partner hurts no one
+// Hits on the car the body drives go to the real car instead (drive, HIT_YOUR_CAR).
 void bodyHits(Ped me) {
     if (!g_body.valid() || !g_bodyVisible || g_bodyDead || g_seated) return;
+    if (nowMs() - g_bodyShownAt < 1500) {  // just made or shown: what it takes now is its own placing, not a hit
+        int full = ENTITY::GET_ENTITY_MAX_HEALTH(g_body, FALSE);
+        if (ENTITY::GET_ENTITY_HEALTH(g_body) < full) ENTITY::SET_ENTITY_HEALTH(g_body, full, Entity{}, FALSE, FALSE);
+        return;
+    }
     bool mine = ENTITY::HAS_ENTITY_BEEN_DAMAGED_BY_ENTITY(g_body, me, TRUE, FALSE), died;
     int lost = healHit(g_body, died);
     if (lost <= 0) return;
@@ -1561,7 +1746,14 @@ void takeHits(Ped me) {
     }
     if (hits.empty() || PED::IS_PED_DEAD_OR_DYING(me, TRUE)) return;
     int h = ENTITY::GET_ENTITY_HEALTH(me), lost = 0;
-    for (const HitPacket& hp : hits) lost += (int)hp.amount;
+    for (const HitPacket& hp : hits) {
+        if (hp.target == HIT_YOUR_CAR) {
+            if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) damageVehicle(PED::GET_VEHICLE_PED_IS_USING(me, FALSE), (int)hp.amount, g_body);
+        } else {
+            lost += (int)hp.amount;
+        }
+    }
+    if (lost == 0) return;
     ENTITY::SET_ENTITY_HEALTH(me, h > lost ? h - lost : 0, Entity{}, FALSE, FALSE);
     logf("hit in the partner's game: health %d -> %d", h, ENTITY::GET_ENTITY_HEALTH(me));
 }
@@ -1589,7 +1781,7 @@ void scriptMain() {
                 if (held == WEAPON::_GET_DEFAULT_UNARMED_WEAPON_HASH(me)) held = 0;
             }
             if (t >= nextState) {
-                shareWorld(me);
+                shareWorld(me, partnerView());
                 StatePacket st{};
                 st.weapon = held;
                 if (S.host && S.guestCheats) st.flags |= STATE_CHEATS;
@@ -1618,14 +1810,24 @@ void scriptMain() {
                 ps.x = p.x; ps.y = p.y; ps.z = p.z;
                 ps.heading = ENTITY::GET_ENTITY_HEADING(me);
                 Vehicle car = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
+                int seat = -2;
+                if (car.valid())
+                    for (int st = -1; st < 8; ++st)
+                        if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, st) == me) { seat = st; break; }
+                if (car.valid() && car == g_car) {  // riding in the partner's car: their game seats our body in the real one
+                    ps.flags = POSE_IN_YOUR_CAR | (uint8_t)(((seat + 2) & 15) << POSE_SEAT_SHIFT);
+                    car = Vehicle{};
+                }
                 if (car.valid()) {  // the vehicle's pose: the partner's copy of it carries the body
-                    // shortcut: a passenger sends the car too, so the partner sees a second copy; seats come later
+                    // shortcut: a passenger of a third car (a taxi) sends it as its own, so the partner sees a copy of it
+                    // driven by our body; send the seat and the driver once a mission needs it
                     Vector3 c = ENTITY::GET_ENTITY_COORDS(car, FALSE), r = ENTITY::GET_ENTITY_ROTATION(car, 2);
                     ps.x = c.x; ps.y = c.y; ps.z = c.z;
                     ps.heading = ENTITY::GET_ENTITY_HEADING(car);
                     ps.pitch = r.x; ps.roll = r.y;
                     ps.vehicle = modelOf(car);
                     ps.flags = POSE_IN_VEHICLE;
+                    if (ENTITY::IS_ENTITY_DEAD(car)) ps.flags |= POSE_WRECKED;
                 }
                 if (PED::IS_PED_DEAD_OR_DYING(me, TRUE)) ps.flags |= POSE_DEAD;
                 send(&ps, sizeof(ps), PACKET_POSE);
@@ -1633,15 +1835,17 @@ void scriptMain() {
             }
         }
         View v = partnerView();
-        if (v.posed) { bodyHits(me); follow(v); arm(v); hunted(me); }
+        if (v.posed) { bodyHits(me); follow(v); arm(v); hunted(me, v); }
         else hideBody();
         takeHits(me);
         if (S.host) {
-            if (v.posed && t >= nextWorld) { sendWorld(me, v); nextWorld = t + 100; }
-            applyWorldHits();
+            if (v.posed && t >= nextWorld) { sendWorld(me, v, false); nextWorld = t + 100; }
+            hostCopies(me);
         } else {
             guestWorld(me, v);
+            if (g_worldOn && t >= nextWorld && PLAYER::GET_PLAYER_WANTED_LEVEL(me) > 0) { sendWorld(me, v, true); nextWorld = t + 100; }
         }
+        applyWorldHits();
         fireShots();
         if (g_teleportAsked.exchange(false) && v.posed) {
             Vector3 to;

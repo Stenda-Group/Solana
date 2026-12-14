@@ -1,15 +1,24 @@
 # Faux partenaire pour essayer le monde partagé avec un seul jeu.
-#   py fakepeer.py guest SECONDS [hit]   : rejoint l'hôte 127.0.0.1:27350, enregistre les listes WORLD dans world.jsonl
-#                                          ("hit" : au bout de 8 s, un coup de 1000 sur le premier passant vivant)
+#   py fakepeer.py guest SECONDS [hit] [drive] [ride] [hitcar] [quiet]
+#       rejoint l'hôte 127.0.0.1:27350 et enregistre les listes WORLD dans world.jsonl.
+#       hit : au bout de 8 s, un coup de 1000 sur le passant vivant le plus proche
+#       drive : tourne en voiture autour de l'endroit où était l'hôte (12 m, 6 m/s)
+#       ride : se déclare assis dans la voiture de l'hôte (siège 0, passager avant)
+#       hitcar : au bout de 8 s, un coup de 300 sur la voiture de l'hôte ; quiet : sans détailler les HIT reçus
+#   police (guest) : rejoue vers l'hôte la police enregistrée dans police.jsonl
+#   wanted=N (guest ou host) : le faux partenaire est recherché au niveau N ; en host, il relève les policiers
+#   que l'invité lui envoie (listes WORLD de l'invité)
 #   py fakepeer.py host SECONDS          : écoute 127.0.0.1:27351, rejoue world.jsonl vers l'invité, note ses HIT
 import json, math, socket, struct, sys, time
 
-MAGIC, VER = 0x4E4F444C, 3
+MAGIC, VER = 0x4E4F444C, 4
+WANTED = 0  # wanted=N sur la ligne de commande : le faux partenaire se dit recherché
 HELLO, POSE, BYE, STATE, HIT, WORLD = 1, 2, 3, 7, 10, 11
 LUCIA = 0x6B13B6B43F959856
 ENT = struct.Struct('<HBBQffffffIHbB')
 here = __import__('os').path.dirname(__import__('os').path.abspath(__file__))
 rec_path = __import__('os').path.join(here, 'world.jsonl')
+police_path = __import__('os').path.join(here, 'police.jsonl')  # la police d'un invité, enregistrée par host
 seq = 0
 t0 = time.monotonic()
 def now_ms(): return int((time.monotonic() - t0) * 1000) & 0xFFFFFFFF
@@ -20,15 +29,17 @@ def pkt(kind, payload=b''):
     return struct.pack('<IBBH', MAGIC, VER, kind, seq) + payload
 
 def hello(): return pkt(HELLO, struct.pack('<32sQI', b'Faux partenaire', LUCIA, 0x33CCFFFF))
-def pose(x, y, z, h): return pkt(POSE, struct.pack('<IffffBQff', now_ms(), x, y, z, h, 0, 0, 0.0, 0.0))
-def state(): return pkt(STATE, struct.pack('<IBBBB', 0, 0, 0, 12, 0))
+CAR = 0x98DF87F7F6F8963D  # une voiture garée relevée en jeu le 14/12/2026
+def pose(x, y, z, h, flags=0, car=0): return pkt(POSE, struct.pack('<IffffBQff', now_ms(), x, y, z, h, flags, car, 0.0, 0.0))
+def state(): return pkt(STATE, struct.pack('<IBBBB', 0, WANTED, 0, 12, 0))
 
 def parse_world(data):
     t, count, part, parts, _ = struct.unpack_from('<IBBBB', data, 0)
     ents = [ENT.unpack_from(data, 8 + i * ENT.size) for i in range(count)]
     return t, part, parts, ents
 
-def guest(seconds, do_hit):
+def guest(seconds, opts):
+    do_hit = 'hit' in opts; centre = None; start = time.monotonic(); quiet = 'quiet' in opts; hits_in = 0; car_hit = False
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.settimeout(0.02)
     host = ('127.0.0.1', 27350)
@@ -42,7 +53,25 @@ def guest(seconds, do_hit):
         if t >= nxt['hello']: s.sendto(hello(), host); nxt['hello'] = t + 1
         if t >= nxt['state']: s.sendto(state(), host); nxt['state'] = t + 0.25
         if pos and t >= nxt['pose']:
-            s.sendto(pose(pos[0] + 2.5, pos[1], pos[2], pos[3]), host); nxt['pose'] = t + 0.05
+            if 'drive' in opts:
+                centre = centre or pos
+                a = (t - start) * 0.5
+                h = math.degrees(a) % 360
+                s.sendto(pose(centre[0] + 12 * math.cos(a), centre[1] + 12 * math.sin(a), centre[2], h, 1, CAR), host)
+            elif 'ride' in opts:
+                s.sendto(pose(pos[0], pos[1], pos[2], pos[3], 4 | ((0 + 2) << 4)), host)
+            else:
+                s.sendto(pose(pos[0] + 2.5, pos[1], pos[2], pos[3]), host)
+            nxt['pose'] = t + 0.05
+        if 'police' in opts:
+            if not hasattr(guest, 'pol'): guest.pol = [json.loads(l) for l in open(police_path)]; guest.pi = 0; guest.pb = (t, guest.pol[0]['t'])
+            while guest.pi < len(guest.pol) and (guest.pol[guest.pi]['t'] - guest.pb[1]) / 1000 <= t - guest.pb[0]:
+                r = guest.pol[guest.pi]; guest.pi += 1
+                body = struct.pack('<IBBBB', now_ms(), len(r['ents']), r['part'], r['parts'], 0) + b''.join(ENT.pack(*e) for e in r['ents'])
+                s.sendto(pkt(WORLD, body), host)
+            if guest.pi >= len(guest.pol): guest.pi = 0; guest.pb = (t, guest.pol[0]['t'])
+        if 'hitcar' in opts and not car_hit and t > start + 8:
+            s.sendto(pkt(HIT, struct.pack('<IIHH', 300, 0, 0xFFFF, 0)), host); print('HIT on the host car sent'); car_hit = True
         if do_hit and not hit_sent and t > end - seconds + 8 and ids:
             alive = [i for i, e in ids.items() if e[1] == 1 and not (e[2] & 1)]
             if alive:
@@ -62,13 +91,15 @@ def guest(seconds, do_hit):
         if kind == POSE:
             _, x, y, z, h = struct.unpack_from('<Iffff', data, 8); pos = (x, y, z, h)
         elif kind == HIT:
-            print('HIT on us', struct.unpack_from('<IIHH', data, 8))
+            hits_in += 1
+            if not quiet: print('HIT on us', struct.unpack_from('<IIHH', data, 8))
         elif kind == WORLD:
             tm, part, parts, ents = parse_world(data[8:])
             lists += part == 0; records += len(ents)
             for e in ents: ids[e[0]] = e
             out.write(json.dumps({'t': tm, 'part': part, 'parts': parts, 'ents': ents, 'host': pos}) + '\n')
     s.sendto(pkt(BYE), host)
+    print('HIT received', hits_in)
     peds = [e for e in ids.values() if e[1] == 1]; vehs = [e for e in ids.values() if e[1] == 2]
     print('lists %d, records %d, distinct peds %d (dead %d, seated %d), vehicles %d' % (
         lists, records, len(peds), sum(1 for e in peds if e[2] & 1), sum(1 for e in peds if e[11]), len(vehs)))
@@ -79,8 +110,9 @@ def host(seconds):
     rec = [json.loads(l) for l in open(rec_path)]
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     s.bind(('127.0.0.1', 27351)); s.settimeout(0.01)
+    pol_out = open(police_path, 'w')
     guest_addr = None; hp = rec[0]['host']
-    end = time.monotonic() + seconds; i = 0; nxt = 0; nh = 0; hits = 0
+    end = time.monotonic() + seconds; i = 0; nxt = 0; nh = 0; hits = 0; police = {}; police_lists = 0
     base_rec = rec[0]['t']; base_now = time.monotonic()
     while time.monotonic() < end:
         try:
@@ -91,6 +123,10 @@ def host(seconds):
                 guest_addr = addr
                 if kind == HIT:
                     hits += 1; print('HIT from guest', struct.unpack_from('<IIHH', data, 8))
+                elif kind == WORLD:
+                    tm, part, parts, ents = parse_world(data[8:]); police_lists += 1
+                    for e in ents: police[e[0]] = e
+                    if ents: pol_out.write(json.dumps({'t': tm, 'part': part, 'parts': parts, 'ents': ents}) + '\n')
         except (socket.timeout, ConnectionResetError):
             pass
         if not guest_addr: continue
@@ -107,7 +143,12 @@ def host(seconds):
         if t >= nxt and hp:
             s.sendto(pose(hp[0] + 2.5, hp[1], hp[2], hp[3]), guest_addr); nxt = t + 0.05
     print('done, hits received', hits)
+    print('police lists from the guest %d, distinct %d (peds %d, vehicles %d, fighting the guest %d)' % (
+        police_lists, len(police), sum(1 for e in police.values() if e[1] == 1), sum(1 for e in police.values() if e[1] == 2),
+        sum(1 for e in police.values() if e[2] & 8)))
 
 if __name__ == '__main__':
     mode, secs = sys.argv[1], float(sys.argv[2])
-    guest(secs, 'hit' in sys.argv[3:]) if mode == 'guest' else host(secs)
+    for a in sys.argv[3:]:
+        if a.startswith('wanted='): WANTED = int(a[7:])
+    guest(secs, set(sys.argv[3:])) if mode == 'guest' else host(secs)
