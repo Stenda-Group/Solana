@@ -70,10 +70,10 @@ static class Game
     // folder there), in Solana's own folder otherwise (LARP_DATA_DIR).
     // shortcut: LarpCity's family and VODKA only; elsewhere a player plays on its own save.
     public const string CoopFolder = "coop-data";
-    public static bool CanCoopData(PortInfo port) => port.Script ? port.Def.Profiles : port.Def.Id == "vodka";
+    public static bool CanCoopData(PortInfo port) => port.Script ? port.Def.Profiles : port.Def.Vodka;
     public static string CoopDir(PortInfo port) => Path.Combine(port.Script ? port.Folder : AppSettings.AppFolder, CoopFolder);
 
-    public static bool ReadsUltrawide(PortInfo port) => port.Kind == "VODKA";
+    public static bool ReadsUltrawide(PortInfo port) => port.Def.Vodka;
     public static bool WiderThan16By9(int width, int height) => width * 9 > height * 16 * 1.05;
     public static bool Ultrawide(PortInfo port, PortPrefs prefs) =>
         ReadsUltrawide(port) && (prefs.Ultrawide ?? (Screen.PrimaryScreen is { Bounds: var b } && WiderThan16By9(b.Width, b.Height)));

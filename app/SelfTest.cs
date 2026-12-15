@@ -131,6 +131,18 @@ static class SelfTest
             Fit("larpamd", amd) == "ok" && Fit("larpamd", rx6) == "ok" && Fit("larpamd", rtx) == "ok" && Fit("larpamd", arc) == "ok" && Fit("larpamd", rx5) == "no"
             && Fit("larpamd", Catalog.Describe("NVIDIA GeForce GTX 1080 Ti", 11264)) == "no" && Fit("larpamd", gtx) == "untested",
             $"{Fit("larpamd", amd)} {Fit("larpamd", rx6)} {Fit("larpamd", rtx)} {Fit("larpamd", arc)} {Fit("larpamd", rx5)} {Fit("larpamd", gtx)}");
+        // BaysideVI is VODKA's files under another name: its folder's name or Solana's stamp tells it, and it is set as VODKA is.
+        var bayside = Ports.Inspect(Make("BaysideVI-v4.0.0-win64", "vodka.exe", "CHANGELOG.md"));
+        string stampedBay = Make("bay", "vodka.exe");
+        Ports.WriteStamp(stampedBay, "bayside", "v4.0.0");
+        Check("families: BaysideVI, by its folder's name or its stamp, with its own version", bayside is { Kind: "BaysideVI", Version: "4.0.0", Script: false } && Ports.Inspect(stampedBay) is { Kind: "BaysideVI", Version: "4.0.0" },
+            $"{bayside?.Kind} {bayside?.Version} / {Ports.Inspect(stampedBay)?.Kind} {Ports.Inspect(stampedBay)?.Version}");
+        Check("families: BaysideVI has VODKA's settings; a VODKA folder is still VODKA", bayside!.Def is { Vodka: true, Tunable: true, Online: true, Launch: "program" } && Game.ReadsUltrawide(bayside) && Catalog.ReadsXess(bayside) && Game.CanCoopData(bayside)
+            && Ports.Inspect(Make("vodka-win64", "vodka.exe", "CHANGELOG.md"))?.Kind == "VODKA");
+        var bayAsset = Catalog.AssetOf(Ports.DefById("bayside"), amd);
+        Check("BaysideVI's package is its zip from 4.0.0 (3.0.0 was another layout); at home on an RX 9000", bayAsset.IsMatch("BaysideVI-v4.0.0-win64.zip") && !bayAsset.IsMatch("BaysideVI-v3.0.0-win64.zip") && !bayAsset.IsMatch("vodka.exe")
+            && Catalog.Listed.Contains("bayside") && Fit("bayside", amd) == "ok" && Fit("bayside", rx6) == "experimental" && Fit("bayside", rtx) == "untested" && Fit("bayside", gtx) == "no",
+            $"{Fit("bayside", amd)} {Fit("bayside", rx6)} {Fit("bayside", rtx)} {Fit("bayside", gtx)}");
         var amdAsset = Catalog.AssetOf(Ports.DefById("larpamd"), amd);
         Check("larp-amd's package is its one zip", amdAsset.IsMatch("larp-amd-4.7.4.zip") && !amdAsset.IsMatch("larp-amd-4.7.4.zip.sig") && !amdAsset.IsMatch("larp-v1.3.1-windows-amd-FULL.zip")
             && Catalog.Listed.Contains("larpamd") && Catalog.ParseVersion("amd-4.7.4") == new Version(4, 7, 4) && Catalog.ParseVersion("amd-4.7") == new Version(4, 7, 0));

@@ -104,6 +104,8 @@ static class Catalog
         // VODKA 0.7.0: "Experimental AMD Radeon support", for Radeon RDNA 2 and newer.
         // shortcut: every Radeon is told "experimental", those older than the RX 6000 too; read the model if one asks.
         "vodka" => gpu.Rtx ? "ok" : gpu.Vendor == "amd" ? "experimental" : "no",
+        // BaysideVI 4.0.0: VODKA 0.7.3 with fixes for the RX 9000, measured by its author on an RX 9070 XT only.
+        "bayside" => gpu.Vendor == "amd" ? (Regex.IsMatch(gpu.Name, @"\bRX\s*9\d{3}", RegexOptions.IgnoreCase) ? "ok" : "experimental") : gpu.Rtx ? "untested" : "no",
         "victory" => gpu.Vendor == "amd" ? "ok" : gpu.Vendor == "nvidia" ? "experimental" : "untested",
         "clancy" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
         "funk" => gpu.Rtx ? "ok" : "untested",
@@ -123,11 +125,12 @@ static class Catalog
         "clancy" => @"\AClancy-[\d.]+\.zip\z",
         "funk" => @"\Afunk-larp-v[\w.]+-win64\.zip\z",
         "larpamd" => @"\Alarp-amd-[\d.]+\.zip\z",
+        "bayside" => @"\ABaysideVI-v([4-9]|\d\d)\.[\d.]+-win64\.zip\z",  // from 4.0.0: before, it was larp-amd's layout
         _ => @"\A\z",
     }, RegexOptions.IgnoreCase);
 
     // The order the page shows them in.
-    public static readonly string[] Listed = { "larpcity", "vodka", "victory", "clancy", "funk", "larpamd" };
+    public static readonly string[] Listed = { "larpcity", "vodka", "victory", "clancy", "funk", "larpamd", "bayside" };
 
     // The latest stable release of one family, or null when it carries nothing for this PC.
     public static Offer? Latest(PortDef def, Gpu gpu)
@@ -371,7 +374,7 @@ static class Catalog
     public static bool ExtraInstalled(PortInfo port, Extra extra) => extra.Files.All(f => File.Exists(Path.Combine(ExtraDir(port, extra), f.Name)));
 
     // shortcut: by name. Only VODKA reads XeSS (upscaler and frame generation); larp.exe 1.3.0 holds no XeSS code.
-    public static bool ReadsXess(PortInfo port) => port.Kind == "VODKA";
+    public static bool ReadsXess(PortInfo port) => port.Def.Vodka;
 
     public static void InstallExtra(PortInfo port, Extra extra, Action<int> progress, Action<string> log)
     {
@@ -516,7 +519,7 @@ static class Catalog
     // Offered where it can work: a VODKA whose script names the component (an older one refuses it), on a GeForce RTX.
     public static bool ReadsFrameWarp(PortInfo port, Gpu gpu)
     {
-        if (port.Kind != "VODKA" || !gpu.Rtx || !HasRuntimeScript(port)) return false;
+        if (!port.Def.Vodka || !gpu.Rtx || !HasRuntimeScript(port)) return false;
         try { return File.ReadAllText(RuntimeScript(port)).Contains(FrameWarpComponent, StringComparison.Ordinal); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }

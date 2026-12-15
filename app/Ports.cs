@@ -16,7 +16,9 @@ sealed record PortDef(string Id, string Name, string Repo, string[] Cores, strin
     public bool Profiles => Id is "larpcity" or "cnf" or "larp";  // "data" and "data-*" beside the script
     // What Solana itself can set on it: the frame generation's files, ultrawide, mods on or off, the mods folder.
     // shortcut: known for these four only; a family joins the list once its own way is read and tried.
-    public bool Tunable => Id is "larpcity" or "cnf" or "larp" or "vodka";
+    public bool Tunable => Id is "larpcity" or "cnf" or "larp" || Vodka;
+    // VODKA and what is built on it: the same program, command line, settings, runtimes script and data folder.
+    public bool Vodka => Id is "vodka" or "bayside";
 }
 
 // A port found on this PC. Kind: its family's name (LarpCity, VODKA, VIctory Bogdy, Clancy, Funk Larp, larp-amd, CNF, larp).
@@ -44,6 +46,11 @@ static class Ports
             new[] { "clancy" }, true, new[] { "data" }, null),
         new("victory", "VIctory Bogdy", "ByBogdy/victory-bogdy", new[] { "victory-amd.exe" }, "entry", null, "PLAY.cmd",
             new[] { "victory-amd" }, true, Array.Empty<string>(), "game-folder.txt"),
+        // BaysideVI: VODKA with fixes for the Radeon RX 9000 (4.0.0: "Rebased onto skuza-oss/vodka v0.7.3"), the same
+        // files under another name. Before VODKA: only its stamp or its folder's name tells them apart.
+        // shortcut: its 3.0.0 was built on larp-amd, another layout: not offered (AssetOf). Never run by us.
+        new("bayside", "BaysideVI", "Micuks/BaysideVI", new[] { "vodka.exe" }, "program", null, null,
+            new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
         new("vodka", "VODKA", "skuza-oss/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
         // larp-amd (a fork of the CNF build): its README says to unpack it and open launcher.cmd, and its release
@@ -88,6 +95,7 @@ static class Ports
             {
                 "funk" => File.Exists(Path.Combine(folder, def.Script!)),
                 "larpamd" => File.Exists(Path.Combine(folder, def.Entry!)),  // launcher.cmd: no other larp has one
+                "bayside" => Path.GetFileName(folder).Contains("bayside", StringComparison.OrdinalIgnoreCase),  // unpacked by hand: BaysideVI-v4.0.0-win64
                 "larpcity" => head.Contains("LarpCity"),
                 "cnf" => head.Contains("CNF", StringComparison.OrdinalIgnoreCase),
                 _ => true,
@@ -110,6 +118,8 @@ static class Ports
             if (File.Exists(stamp) && Regex.Match(File.ReadAllText(stamp), @"""tag""\s*:\s*""(?:v|amd-)?([\w.-]{1,40})""") is { Success: true } s) return s.Groups[1].Value;
             // larp-amd unpacked by hand: only its folder may tell (larp-amd-4.7.4), nothing read in its package does.
             if (def.Id == "larpamd") return Regex.Match(Path.GetFileName(folder), @"amd-(\d+\.\d+(\.\d+)?)") is { Success: true } a ? a.Groups[1].Value : "";
+            // BaysideVI's files name VODKA's version (its CHANGELOG.md is VODKA's): only its folder may tell its own.
+            if (def.Id == "bayside") return Regex.Match(Path.GetFileName(folder), @"v(\d+\.\d+\.\d+)") is { Success: true } b ? b.Groups[1].Value : "";
             if (Regex.Match(head, @"v(\d+\.\d+\.\d+[\w.-]*)") is { Success: true } m) return m.Groups[1].Value;
             if (File.Exists(Path.Combine(folder, "VERSION")) && Regex.Match(File.ReadLines(Path.Combine(folder, "VERSION")).FirstOrDefault() ?? "", @"\A\s*v?(\d+(\.\d+){1,3})") is { Success: true } v)
                 return v.Groups[1].Value;
@@ -306,7 +316,7 @@ static class Ports
     public static string DataDir(PortInfo p, string profile)
     {
         if (p.Script && p.Def.Profiles) return Files.Guarded(p.Folder, Profiles(p).Contains(profile, StringComparer.OrdinalIgnoreCase) ? profile : "data");
-        if (p.Def.Id != "vodka")
+        if (!p.Def.Vodka)
         {
             // The first of the family's usual places that exists; a port that never ran has none yet.
             var places = p.Def.DataDirs.Select(d => Environment.ExpandEnvironmentVariables(d)).Select(d => Path.IsPathFullyQualified(d) ? d : Path.Combine(p.Folder, d)).ToList();
