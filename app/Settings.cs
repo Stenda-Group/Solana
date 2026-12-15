@@ -38,6 +38,7 @@ sealed class PortPrefs
     public string Resolution { get; set; } = "default";  // a port without script: its output size (LARP_RESOLUTION)
     public string FgBackend { get; set; } = "ngx";
     public bool MfgUnlocker { get; set; }
+    public bool XessFg { get; set; }              // VODKA's family: Intel's frame generation, 2x, asked at start (LARP_XESS_FG)
     public bool Mods { get; set; } = true;        // the port loads its mods folder
     public bool? Ultrawide { get; set; }          // VODKA fills a screen that is not 16:9; unset: on when the screen is wider
     public string ResolutionBefore { get; set; } = "";  // LarpCity's own output size, put back when VI-Ultrawide is switched off

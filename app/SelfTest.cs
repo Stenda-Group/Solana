@@ -502,6 +502,13 @@ static class SelfTest
         Check("VODKA is given the unlocker's path only when the option is on and the file is there",
             without && Game.Plan(vodka, wanted).Env["LARP_MFG_UNLOCKER"] == Path.Combine(bare, @"mfg\MFGUnlocker.dll")
             && !Game.Plan(vodka, new PortPrefs { GameDir = game }).Env.ContainsKey("LARP_MFG_UNLOCKER"));
+        // Intel's frame generation is asked at start by two variables, and only once its files are beside the program.
+        var xessWanted = new PortPrefs { GameDir = game, XessFg = true };
+        bool xessWithout = !Game.Plan(vodka, xessWanted).Env.ContainsKey("LARP_XESS_FG");
+        foreach (var f in Catalog.Xess.Files) { Directory.CreateDirectory(Catalog.ExtraDir(vodka, Catalog.Xess)); File.WriteAllText(Path.Combine(Catalog.ExtraDir(vodka, Catalog.Xess), f.Name), "x"); }
+        Check("vodka: XeSS frame generation is asked at start once its files are there, and only when wanted",
+            xessWithout && Game.Plan(vodka, xessWanted).Env is var xe && xe["LARP_XESS_FG"] == "2" && xe["LARP_FG_HUDLESS"] == "1"
+            && !Game.Plan(vodka, new PortPrefs { GameDir = game }).Env.ContainsKey("LARP_XESS_FG"));
         File.Delete(Path.Combine(bare, @"mfg\MFGUnlocker.dll"));
     }
 

@@ -59,6 +59,7 @@ sealed partial class Bridge
             case "fg": SetFgBackend(m["backend"]?.GetValue<string>() ?? ""); lock (_lock) return State();
             case "runtimes": Runtimes(Target(m)); lock (_lock) return State();
             case "mfg": SetMfg(m["on"]?.GetValue<bool>() ?? false); lock (_lock) return State();
+            case "xessFg": SetXessFg(m["on"]?.GetValue<bool>() ?? false); lock (_lock) return State();
             case "ultrawide": SetUltrawide(m["on"]?.GetValue<bool>() ?? false); lock (_lock) return State();
             case "extra": InstallExtra(m["id"]?.GetValue<string>() ?? ""); lock (_lock) return State();
             case "saves": return SavesState();
@@ -426,6 +427,16 @@ sealed partial class Bridge
             else { _s.For(port.Folder).FgBackend = backend; _s.Save(); }
         }
         Log($"frame generation backend: {backend}");
+    }
+
+    void SetXessFg(bool on)
+    {
+        var port = RequirePort();
+        if (Ports.GameRunning()) throw new AppError("game_running");
+        if (!Catalog.ReadsXess(port)) throw new AppError("invalid_value", "xess");
+        if (on && !Catalog.ExtraInstalled(port, Catalog.Xess)) throw new AppError("not_found", "libxess_fg.dll");
+        lock (_lock) { _s.For(port.Folder).XessFg = on; _s.Save(); }
+        Log($"XeSS frame generation: {(on ? "on" : "off")}");
     }
 
     void SetMfg(bool on)
@@ -929,7 +940,7 @@ sealed partial class Bridge
                 fgBackend = fg, canFg, streamline = Catalog.StreamlineInstalled(port),
                 // builtIn: LarpCity unlocks RTX 40/50 itself, with no file.
                 mfg = new { on = mfgOn, file = Catalog.ExtraInstalled(port, Catalog.Mfg), builtIn = port.Script && _gpu.Series is 40 or 50 },
-                xess = new { reads = Catalog.ReadsXess(port), file = Catalog.ExtraInstalled(port, Catalog.Xess) },
+                xess = new { reads = Catalog.ReadsXess(port), file = Catalog.ExtraInstalled(port, Catalog.Xess), fg = prefs.XessFg && Catalog.ExtraInstalled(port, Catalog.Xess) },
                 frameWarp = new { reads = Catalog.ReadsFrameWarp(port, _gpu), file = Catalog.FrameWarpInstalled(port) },
                 resolution = GameConfig.GetValue(settings, "resolution") ?? "", upscaler = GameConfig.GetValue(settings, "upscaler") ?? "",
                 frameGeneration = GameConfig.GetValue(settings, "frame_generation") ?? "",

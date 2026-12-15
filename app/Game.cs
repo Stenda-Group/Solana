@@ -56,6 +56,10 @@ static class Game
         if (prefs.Coop) env["LARP_DATA_DIR"] = CoopDir(port);
         string unlocker = Path.Combine(home, "mfg", "MFGUnlocker.dll");
         if (prefs.MfgUnlocker && File.Exists(unlocker)) env["LARP_MFG_UNLOCKER"] = unlocker;
+        // Intel's frame generation, on any card (a Radeon's way to it): asked at start, and only with its files there
+        // ("XeSS frame generation is unavailable. Enable it at startup with libxess_fg." otherwise).
+        // LARP_FG_HUDLESS: named by BaysideVI 4.0.0's notes beside it; vodka.exe 0.7.5 holds no such name and ignores it.
+        if (prefs.XessFg && Catalog.ReadsXess(port) && Catalog.ExtraInstalled(port, Catalog.Xess)) { env["LARP_XESS_FG"] = "2"; env["LARP_FG_HUDLESS"] = "1"; }
         return new LaunchPlan(port.Core, args, home, env, $"{Path.GetFileName(port.Core)} {args}");
     }
 

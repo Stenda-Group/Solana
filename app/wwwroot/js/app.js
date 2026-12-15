@@ -413,7 +413,8 @@ function extrasHtml(p, off) {
       <div class="row" style="margin-top:6px">${p.mfg.file ? ready(t('mfg.ready')) : p.mfg.builtIn ? '' : get('mfg', t('mfg.get'))}</div></div>
       ${sw(p.mfg.on, 'mfg', '', off || !canSwitch)}</div>
     <div class="extra"><div class="grow"><b>Intel XeSS</b><div class="muted small">${p.xess.reads ? t('xess.hint') : t('xess.no', esc(p.kind))}</div>
-      ${p.xess.reads ? `<div class="row" style="margin-top:6px">${p.xess.file ? ready(t('xess.ready')) : get('xess', t('xess.get'))}</div>` : ''}</div></div>
+      ${p.xess.reads ? `<div class="row" style="margin-top:6px">${p.xess.file ? ready(t('xess.ready')) : get('xess', t('xess.get'))}</div>` : ''}</div>
+      ${p.xess.reads ? sw(p.xess.fg, 'xessFg', `title="${t('xess.fg')}" aria-label="${t('xess.fg')}"`, off || !p.xess.file) : ''}</div>
     ${p.frameWarp.reads ? `<div class="extra"><div class="grow"><b>NVIDIA Reflex 2 Frame Warp</b><div class="muted small">${t('fw.hint')}</div>
       <div class="row" style="margin-top:6px">${p.frameWarp.file ? ready(t('fw.ready')) : get('framewarp', t('fw.get'))}</div></div></div>` : ''}
   </div>`;
@@ -803,6 +804,7 @@ const ACTIONS = {
   unbind: d => rebind(d.action, keysOf(d.action).filter(x => x !== d.key)),
   createControls: async () => { try { cfg = await call('createControls'); } catch (e) { toast(errorText(e), 'bad'); } render(false); },
   mfg: () => act('mfg', { on: !S.port.mfg.on }),
+  xessFg: () => act('xessFg', { on: !S.port.xess.fg }),
   extra: d => act('extra', { id: d.id }),
   scan: async () => { scanning = true; render(false); await act('scan'); scanning = false; render(false); },
   addFolder: () => act('addFolder', { title: t('lib.add') }).then(loadCatalog),
