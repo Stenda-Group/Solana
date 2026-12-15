@@ -143,6 +143,18 @@ static class SelfTest
         Check("BaysideVI's package is its zip from 4.0.0 (3.0.0 was another layout); at home on an RX 9000", bayAsset.IsMatch("BaysideVI-v4.0.0-win64.zip") && !bayAsset.IsMatch("BaysideVI-v3.0.0-win64.zip") && !bayAsset.IsMatch("vodka.exe")
             && Catalog.Listed.Contains("bayside") && Fit("bayside", amd) == "ok" && Fit("bayside", rx6) == "experimental" && Fit("bayside", rtx) == "untested" && Fit("bayside", gtx) == "no",
             $"{Fit("bayside", amd)} {Fit("bayside", rx6)} {Fit("bayside", rtx)} {Fit("bayside", gtx)}");
+        // Clearing the caches empties "cache" and nothing else: the saves beside it stay.
+        var cachePort = Ports.Inspect(Make("larp-amd-cache", @"bin\larp.exe", "launcher.cmd", @"cache\shaders\a.bin", @"cache\pipelines\b.bin", @"cache\loose.bin", @"data\save.bin", @"cache-old\keep.bin"))!;
+        var cacheDirs = Ports.CacheDirs(cachePort);
+        long cacheBefore = Ports.CacheBytes(cachePort);
+        int cacheLeft = Ports.ClearCaches(cachePort);
+        Check("caches: only the folder named cache is emptied, saves and other folders stay",
+            cacheDirs.Count == 1 && cacheDirs[0].EndsWith(@"\cache") && cacheBefore == 3 && cacheLeft == 0 && Ports.CacheBytes(cachePort) == 0 && Directory.Exists(cacheDirs[0])
+            && !Directory.EnumerateFileSystemEntries(cacheDirs[0]).Any() && File.Exists(Path.Combine(cachePort.Folder, @"data\save.bin")) && File.Exists(Path.Combine(cachePort.Folder, @"cache-old\keep.bin")),
+            $"{cacheDirs.Count} dirs, {cacheBefore} bytes, {cacheLeft} left");
+        Check("caches: VODKA's own folder is read in its program's answer", Ports.ConfigLine("game_dir    : (not set)\ncache_dir   : C:\\Ports\\VODKA\\cache\ndata_dir    : C:\\Users\\x\\AppData\\Local\\larp\\data\n"
+, "cache_dir") == @"C:\Ports\VODKA\cache"
+            && Ports.ConfigLine("cache_dir : cache\n", "cache_dir") == null && Ports.CacheDirs(Ports.Inspect(Make("no-cache", @"bin\larp.exe", "launcher.cmd"))!).Count == 0);
         var amdAsset = Catalog.AssetOf(Ports.DefById("larpamd"), amd);
         Check("larp-amd's package is its one zip", amdAsset.IsMatch("larp-amd-4.7.4.zip") && !amdAsset.IsMatch("larp-amd-4.7.4.zip.sig") && !amdAsset.IsMatch("larp-v1.3.1-windows-amd-FULL.zip")
             && Catalog.Listed.Contains("larpamd") && Catalog.ParseVersion("amd-4.7.4") == new Version(4, 7, 4) && Catalog.ParseVersion("amd-4.7") == new Version(4, 7, 0));

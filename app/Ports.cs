@@ -309,7 +309,32 @@ static class Ports
         return list;
     }
 
-    static readonly Dictionary<string, string> CoreDataDirs = new(StringComparer.OrdinalIgnoreCase);
+    static readonly Dictionary<string, string> CoreConfig = new(StringComparer.OrdinalIgnoreCase);
+
+    // What a program of VODKA's family answers to "config" (its data_dir and cache_dir lines), asked once.
+    static string ConfigOf(PortInfo p)
+    {
+        lock (CoreConfig)
+        {
+            if (CoreConfig.TryGetValue(p.Core, out var known)) return known;
+            string text = "";
+            try
+            {
+                using var proc = Process.Start(new ProcessStartInfo(p.Core, "config")
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
+                var reading = proc.StandardOutput.ReadToEndAsync();
+                if (proc.WaitForExit(5000) && reading.Wait(1000)) text = reading.Result;
+                else try { proc.Kill(); } catch { }
+            }
+            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
+            return CoreConfig[p.Core] = text;
+        }
+    }
+
+    internal static string? ConfigLine(string config, string key) =>
+        Regex.Match(config, $@"(?m)^{key}\s*:\s*(.+?)\s*$") is { Success: true } m && Path.IsPathFullyQualified(m.Groups[1].Value) ? m.Groups[1].Value : null;
+
+    static string LocalLarp(string name) => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "larp", name);
 
     // Where the port keeps its saves and settings. A script port: the chosen folder beside the script.
     // Another one: what its program answers to "config" (%LOCALAPPDATA%\larp\data unless the user set LARP_DATA_DIR).
@@ -322,25 +347,44 @@ static class Ports
             var places = p.Def.DataDirs.Select(d => Environment.ExpandEnvironmentVariables(d)).Select(d => Path.IsPathFullyQualified(d) ? d : Path.Combine(p.Folder, d)).ToList();
             return places.FirstOrDefault(Directory.Exists) ?? places.FirstOrDefault() ?? Path.Combine(p.Folder, "data");
         }
-        lock (CoreDataDirs)
-        {
-            if (CoreDataDirs.TryGetValue(p.Core, out var known)) return known;
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), @"larp\data");
-            try
+        return ConfigLine(ConfigOf(p), "data_dir") ?? LocalLarp("data");
+    }
+
+    // What a port makes again by itself: translated shaders, prepared pipelines, unpacked textures. In "cache" beside
+    // the port or its program; VODKA's family names its own (%LOCALAPPDATA%\larp\cache unless one stands beside the
+    // program), which is why deleting the port's folder left it there (a friend's RX 9070 XT, 15/12/2026).
+    // Only folders named "cache" are ever listed: saves and settings are in none of them.
+    // shortcut: Funk Larp and Clancy may keep one elsewhere, never read; the graphics driver's own cache is not ours.
+    public static List<string> CacheDirs(PortInfo p)
+    {
+        var places = new List<string> { Path.Combine(p.Folder, "cache"), Path.Combine(Path.GetDirectoryName(p.Core)!, "cache") };
+        if (p.Def.Vodka) places.Add(ConfigLine(ConfigOf(p), "cache_dir") ?? LocalLarp("cache"));
+        return places.Select(Path.GetFullPath).Distinct(StringComparer.OrdinalIgnoreCase)
+            .Where(d => Path.GetFileName(d).Equals("cache", StringComparison.OrdinalIgnoreCase) && Directory.Exists(d) && !new DirectoryInfo(d).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            .ToList();
+    }
+
+    public static long CacheBytes(PortInfo p)
+    {
+        var all = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        return CacheDirs(p).Sum(d => new DirectoryInfo(d).EnumerateFiles("*", all).Sum(f => f.Length));
+    }
+
+    // Empties them (the folders stay). What is held open or protected stays too, and is counted.
+    public static int ClearCaches(PortInfo p)
+    {
+        int left = 0;
+        foreach (string dir in CacheDirs(p))
+            foreach (var entry in new DirectoryInfo(dir).EnumerateFileSystemInfos())
             {
-                using var proc = Process.Start(new ProcessStartInfo(p.Core, "config")
-                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true })!;
-                var reading = proc.StandardOutput.ReadToEndAsync();
-                if (proc.WaitForExit(5000) && reading.Wait(1000))
+                try
                 {
-                    var m = Regex.Match(reading.Result, @"(?m)^data_dir\s*:\s*(.+?)\s*$");
-                    if (m.Success && Path.IsPathFullyQualified(m.Groups[1].Value)) dir = m.Groups[1].Value;
+                    if (entry is DirectoryInfo sub && !sub.Attributes.HasFlag(FileAttributes.ReparsePoint)) sub.Delete(true);
+                    else entry.Delete();
                 }
-                else try { proc.Kill(); } catch { }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { left++; }
             }
-            catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or InvalidOperationException) { }
-            return CoreDataDirs[p.Core] = dir;
-        }
+        return left;
     }
 
     // The folder of the title inside a data folder (data\7952987A): the one that has settings.ini, else the only one.

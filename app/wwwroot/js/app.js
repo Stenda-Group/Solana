@@ -22,6 +22,7 @@ const ICON = {
   link: svg('<path d="M13.500 5h5.500v5.500M19 5l-8.500 8.500M10 6.500H6a1.500 1.500 0 0 0-1.500 1.500v10A1.500 1.500 0 0 0 6 19.500h10a1.500 1.500 0 0 0 1.500-1.500v-4"/>'),
   mods: svg('<path d="M9 4.500h3a2 2 0 1 1 4 0h3.500V9a2 2 0 1 0 0 4v6.500H15a2 2 0 1 0-4 0H4.500V14a2 2 0 1 0 0-4V4.500z"/>'),
 };
+ICON.sweep = svg('<path d="M10 3.500h4v7h-4zM7.500 10.500h9l2 10h-13z"/><path d="M10 15v5.500M14 15v5.500"/>');
 ICON.online = svg('<circle cx="12" cy="12" r="8.500"/><path d="M3.500 12h17M12 3.500c2.800 2.400 4 5.200 4 8.500s-1.200 6.100-4 8.500M12 3.500c-2.800 2.400-4 5.200-4 8.500s1.200 6.100 4 8.500"/>');
 ICON.friends = svg('<circle cx="9" cy="8.500" r="3.500"/><path d="M2.500 19.500c.6-3.400 3.200-5.500 6.500-5.500s5.900 2.100 6.500 5.500M16 5.500a3.500 3.500 0 0 1 0 6.500M18.500 14.500c1.800.8 2.800 2.500 3.100 5"/>');
 ICON.user = svg('<circle cx="12" cy="8.500" r="4"/><path d="M4.500 20c.8-3.800 3.700-6 7.500-6s6.700 2.200 7.500 6"/>');
@@ -251,6 +252,7 @@ function portRow(x) {
         ${u ? icon('checkUpdate', ICON.refresh, t('upd.check'), '', busy) : ''}
         ${icon('open', ICON.folder, t('lib.folder'), 'data-what="folder"')}
         ${icon('open', ICON.box, t('upd.backups'), 'data-what="backups"')}
+        ${x.caches ? icon('clearCache', ICON.sweep, t('cache.tip'), '', busy || S.running) : ''}
         ${icon('removePort', ICON.trash, t('lib.remove'), '', busy || S.running)}
         ${sel ? `<span class="tag ok">${ICON.check}${t('lib.selected')}</span>` : `<button class="btn small primary" data-act="select" ${f}>${t('lib.select')}</button>`}
       </div></div>`;
@@ -784,6 +786,12 @@ const ACTIONS = {
   modToggle: (d, el) => modsDo('modToggle', { name: d.name, on: !el.classList.contains('on') }),
   modAdd: () => modsDo('modAdd', { title: t('mods.add') }),
   modRemove: async d => { if (await ask({ title: t('rm.title', d.name), text: t('mods.rmText'), ok: t('rm.ok') })) modsDo('modRemove', { name: d.name }); },
+  // The shaders and pipelines the port prepared: it makes them again, saves and settings are elsewhere.
+  clearCache: async d => {
+    let info;
+    try { info = await call('cacheInfo', { folder: d.folder }); } catch (e) { return toast(errorText(e), 'bad'); }
+    if (await ask({ title: t('cache.title', `${info.kind} ${info.version}`), text: t('cache.text', fmtSize(info.bytes)), ok: t('cache.ok') })) act('clearCache', { folder: d.folder }, t('cache.done'));
+  },
   removePort: async d => {
     let info;
     try { info = await call('portInfo', { folder: d.folder }); } catch (e) { return toast(errorText(e), 'bad'); }

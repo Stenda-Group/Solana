@@ -168,6 +168,12 @@ const T = {
   "task.install": ["Installation", "Installing", "Instalando", "Installazione", "Установка"],
   "task.update": ["Mise à jour", "Updating", "Actualizando", "Aggiornamento", "Обновление"],
   "task.streamline": ["Téléchargement chez NVIDIA", "Downloading from NVIDIA", "Descargando de NVIDIA", "Download da NVIDIA", "Загрузка с NVIDIA"],
+  "task.cache": ["Nettoyage des caches", "Clearing the caches", "Limpiando las cachés", "Pulizia delle cache", "Очистка кэша"],
+  "cache.tip": ["Vider les caches", "Clear the caches", "Vaciar las cachés", "Svuota le cache", "Очистить кэш"],
+  "cache.title": ["Vider les caches de {0} ?", "Clear the caches of {0}?", "¿Vaciar las cachés de {0}?", "Svuotare le cache di {0}?", "Очистить кэш {0}?"],
+  "cache.text": ["{0} de shaders et de pipelines préparés seront supprimés. Tes sauvegardes et tes réglages ne sont pas touchés. Le prochain lancement sera plus long : le jeu les refait.", "{0} of prepared shaders and pipelines will be deleted. Your saves and settings are not touched. The next launch takes longer: the game makes them again.", "Se eliminarán {0} de shaders y pipelines preparados. Tus partidas guardadas y tus ajustes no se tocan. El próximo inicio será más largo: el juego los vuelve a crear.", "Verranno eliminati {0} di shader e pipeline preparati. I tuoi salvataggi e le tue impostazioni non vengono toccati. Il prossimo avvio sarà più lungo: il gioco li ricrea.", "Будет удалено {0} подготовленных шейдеров и конвейеров. Сохранения и настройки не затрагиваются. Следующий запуск будет дольше: игра создаст их заново."],
+  "cache.ok": ["Vider", "Clear", "Vaciar", "Svuota", "Очистить"],
+  "cache.done": ["Caches vidés", "Caches cleared", "Cachés vaciadas", "Cache svuotate", "Кэш очищен"],
   "task.runtimes": ["Téléchargement des composants", "Downloading the runtimes", "Descargando componentes", "Download dei componenti", "Загрузка компонентов"],
   "done.install": ["Portage installé.", "Port installed.", "Port instalado.", "Port installato.", "Порт установлен."],
 

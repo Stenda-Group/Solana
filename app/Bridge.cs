@@ -52,6 +52,8 @@ sealed partial class Bridge
             case "installUpdate": Update(install: true, Target(m)); lock (_lock) return State();
             case "rollback": Rollback(Target(m)); lock (_lock) return State();
             case "versions": return VersionsState(Target(m));
+            case "cacheInfo": { var cached = Target(m); return new { kind = cached.Kind, version = cached.Version, bytes = Ports.CacheBytes(cached) }; }
+            case "clearCache": ClearCache(Target(m)); lock (_lock) return State();
             case "installVersion": InstallVersion(Target(m), m["tag"]?.GetValue<string>() ?? ""); lock (_lock) return State();
             case "portInfo": return Summary(Target(m));
             case "fg": SetFgBackend(m["backend"]?.GetValue<string>() ?? ""); lock (_lock) return State();
@@ -202,6 +204,18 @@ sealed partial class Bridge
     }
 
     bool Running() => Ports.GameRunning() || _game is { HasExited: false };
+
+    // Empties what the port makes again by itself (Ports.CacheDirs). Not while a game runs: it holds these files.
+    void ClearCache(PortInfo port)
+    {
+        if (Running()) throw new AppError("game_running");
+        Job("cache", port.Kind, _ =>
+        {
+            long before = Ports.CacheBytes(port);
+            int left = Ports.ClearCaches(port);
+            Log($"cache: {(before - Ports.CacheBytes(port)) / 1048576} MB freed in {string.Join(", ", Ports.CacheDirs(port))}, {left} left in use");
+        });
+    }
 
     object ModsState()
     {
@@ -933,7 +947,7 @@ sealed partial class Bridge
             {
                 folder = p.Folder, kind = p.Kind, version = p.Version, script = p.Script, id = p.Def.Id,
                 fit = Catalog.Fit(p.Def, _gpu), online = p.Def.Online, ownLauncher = p.Def.Launch == "entry",
-                canRuntimes = Catalog.RuntimesMissing(p), update = UpdateState(p), versions = Versioned(p),
+                canRuntimes = Catalog.RuntimesMissing(p), update = UpdateState(p), versions = Versioned(p), caches = Ports.CacheDirs(p).Count > 0,
             }),
             port = selected, update, log,
             task = _task == null ? null : new { kind = _task, detail = _taskDetail, percent = _taskPercent },
