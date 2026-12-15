@@ -35,6 +35,7 @@ static class SelfTest
             Launch(port, root);
             Updater(root);
             Archives(root);
+            Versions(root);
             Families(root);
             Multiplayer(port, root);
             Check("discord card: chapter and hero", Presence.Details("fr", Presence.ChapterOf("(Auto) Moses"), "jason") == "Chapitre II - Joue avec Jason"
@@ -112,6 +113,109 @@ static class SelfTest
             Fit("larpcity", rtx) == "ok" && Fit("vodka", rtx) == "ok" && Fit("clancy", rtx) == "ok" && Fit("funk", rtx) == "ok" && Fit("victory", rtx) == "experimental");
         Check("fit: a Radeon is experimental on VODKA, at home on VIctory Bogdy, untested on Funk", Fit("vodka", amd) == "experimental" && Fit("victory", amd) == "ok" && Fit("funk", amd) == "untested" && Fit("larpcity", amd) == "ok");
         Check("fit: a GTX is refused by VODKA only", Fit("vodka", gtx) == "no" && Fit("larpcity", gtx) == "ok");
+
+        // larp-amd shares bin\larp.exe with LarpCity, CNF and larp: its launcher.cmd tells it, or the stamp Solana wrote.
+        var larpAmd = Ports.Inspect(Make("larp-amd-4.7.4", @"bin\larp.exe", "launcher.cmd", "options.ini"));
+        Check("families: larp-amd, by its launcher.cmd, with its folder's version", larpAmd is { Kind: "larp-amd", Version: "4.7.4", Script: false } && larpAmd.Def is { Launch: "entry", Online: false });
+        Check("families: larp-amd opens its launcher.cmd, and keeps its saves in data", Game.Plan(larpAmd!, prefs) is { Window: true } l && l.Arguments.Contains("launcher.cmd") && Ports.DefById("larpamd").DataDirs.SequenceEqual(new[] { "data" }));
+        string city = Make("city-plain", @"bin\larp.exe", "series-x.cmd"), cnf = Make("cnf-plain", @"bin\larp.exe", "series-x.cmd"), bare = Make("larp-plain", @"bin\larp.exe", "series-x.cmd");
+        File.WriteAllText(Path.Combine(city, "BUILD.txt"), "LarpCity v1.3.1 - Windows NVIDIA (FULL)\n");
+        File.WriteAllText(Path.Combine(cnf, "BUILD.txt"), "larp CNF build v0.9.0\n");
+        Check("families: LarpCity, CNF and larp are not taken for larp-amd", Ports.Inspect(city)?.Kind == "LarpCity" && Ports.Inspect(cnf)?.Kind == "CNF" && Ports.Inspect(bare)?.Kind == "larp",
+            $"{Ports.Inspect(city)?.Kind} | {Ports.Inspect(cnf)?.Kind} | {Ports.Inspect(bare)?.Kind}");
+        string stampedAmd = Make("amd-installed", @"bin\larp.exe", "series-x.cmd");
+        Ports.WriteStamp(stampedAmd, "larpamd", "amd-4.7.3");
+        Check("families: a larp-amd Solana installed is known by its stamp, with its release", Ports.Inspect(stampedAmd) is { Kind: "larp-amd", Version: "4.7.3" }, $"{Ports.Inspect(stampedAmd)?.Kind} {Ports.Inspect(stampedAmd)?.Version}");
+        Gpu rx6 = Catalog.Describe("AMD Radeon RX 6700 XT", 12288), rx5 = Catalog.Describe("AMD Radeon RX 5700 XT", 8192), arc = Catalog.Describe("Intel(R) Arc(TM) B580 Graphics", 12288);
+        Check("fit: larp-amd runs on a Radeon RX 6000 or newer, an RTX and an Intel; not on an RX 5000 or a GTX 10",
+            Fit("larpamd", amd) == "ok" && Fit("larpamd", rx6) == "ok" && Fit("larpamd", rtx) == "ok" && Fit("larpamd", arc) == "ok" && Fit("larpamd", rx5) == "no"
+            && Fit("larpamd", Catalog.Describe("NVIDIA GeForce GTX 1080 Ti", 11264)) == "no" && Fit("larpamd", gtx) == "untested",
+            $"{Fit("larpamd", amd)} {Fit("larpamd", rx6)} {Fit("larpamd", rtx)} {Fit("larpamd", arc)} {Fit("larpamd", rx5)} {Fit("larpamd", gtx)}");
+        var amdAsset = Catalog.AssetOf(Ports.DefById("larpamd"), amd);
+        Check("larp-amd's package is its one zip", amdAsset.IsMatch("larp-amd-4.7.4.zip") && !amdAsset.IsMatch("larp-amd-4.7.4.zip.sig") && !amdAsset.IsMatch("larp-v1.3.1-windows-amd-FULL.zip")
+            && Catalog.Listed.Contains("larpamd") && Catalog.ParseVersion("amd-4.7.4") == new Version(4, 7, 4) && Catalog.ParseVersion("amd-4.7") == new Version(4, 7, 0));
+    }
+
+    // Earlier versions: which releases can be installed, what the automatic update then leaves alone, which
+    // version the port was before, and what an older version laid over a newer one takes out.
+    static void Versions(string root)
+    {
+        var vodka = Ports.DefById("vodka");
+        var gpu = Catalog.Describe("NVIDIA GeForce RTX 5070 Ti", 16303);
+        string sha = "sha256:" + new string('a', 64);
+        object Asset(string tag, string name, string? digest, string? url = null) =>
+            new { name, size = 1000, digest, browser_download_url = url ?? $"https://github.com/skuza-oss/vodka/releases/download/{tag}/{name}" };
+        object Release(string tag, bool draft, bool pre, params object[] assets) => new { tag_name = tag, draft, prerelease = pre, published_at = "2026-12-14T10:00:00Z", assets };
+        var feed = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new[]
+        {
+            Release("v0.8.0-rc1", false, true, Asset("v0.8.0-rc1", "vodka-win64.zip", sha)),
+            Release("v0.7.5", false, false, Asset("v0.7.5", "VODKA-Setup.exe", sha), Asset("v0.7.5", "vodka-win64.zip", sha)),
+            Release("v0.7.4", true, false, Asset("v0.7.4", "vodka-win64.zip", sha)),
+            Release("v0.7.3", false, false, Asset("v0.7.3", "vodka-win64.zip", null)),
+            Release("v0.7.2", false, false, Asset("v0.7.2", "vodka-win64.zip", sha, "https://example.org/vodka-win64.zip")),
+            Release("v0.7.1 beta", false, false, Asset("v0.7.1", "vodka-win64.zip", sha)),
+        })).RootElement;
+        var list = Catalog.ReadReleases(vodka, gpu, feed);
+        Check("versions: releases are listed newest first, drafts and odd tags left out", string.Join(" ", list.Select(r => r.Tag)) == "v0.8.0-rc1 v0.7.5 v0.7.3 v0.7.2" && list[0].Prerelease && !list[1].Prerelease,
+            string.Join(" ", list.Select(r => r.Tag)));
+        Check("versions: a release's package is the port's zip, at its own release", list[1].Offer is { Tag: "v0.7.5", Id: "vodka", Size: 1000 } o && o.Url.EndsWith("/v0.7.5/vodka-win64.zip") && o.Digest.Length == 64, list[1].Offer?.Url ?? "none");
+        Check("versions: a package without SHA-256, or kept elsewhere, cannot be installed", list[2].Offer == null && list[3].Offer == null);
+
+        Check("versions: after an older version, the latest is held; after the latest or a newer one, nothing is",
+            Catalog.HoldAfter("v0.7.3", "v0.7.5") == "v0.7.5" && Catalog.HoldAfter("v0.7.5", "v0.7.5") == "" && Catalog.HoldAfter("v0.8.0-rc1", "v0.7.5") == "" && Catalog.HoldAfter("v0.7.3", "") == ""
+            && Catalog.HoldAfter("amd-4.7.3", "amd-4.7.4") == "amd-4.7.4");
+        Check("versions: a tag and the version read in a folder are compared as one", Catalog.SameVersion("v0.7.3", "0.7.3") && Catalog.SameVersion("amd-4.7.4", "4.7.4") && !Catalog.SameVersion("v0.7.3", "0.7.5") && !Catalog.SameVersion("v0.7.3", ""));
+
+        string backups = Path.Combine(root, "versions", "Backups");
+        foreach (var name in new[] { "VODKA-0.7.1-20261214-120000", "VODKA-0.7.2-20261215-090000", "VODKA-0.7.3-20261215-154423", "Clancy-1.9.0-20261215-200000", "notes" })
+            Directory.CreateDirectory(Path.Combine(backups, name));
+        Check("versions: the version before is the one the last change put aside", Catalog.PreviousVersion(backups, "VODKA", "0.7.5") == "0.7.3" && Catalog.PreviousVersion(backups, "VODKA", "0.7.3") == "0.7.2"
+            && Catalog.PreviousVersion(backups, "Funk Larp", "1.5.4") == "" && Catalog.PreviousVersion(Path.Combine(root, "versions", "none"), "VODKA", "0.7.5") == "",
+            Catalog.PreviousVersion(backups, "VODKA", "0.7.5"));
+
+        // 0.7.5 laid, then 0.7.3 over it: what only 0.7.5 brought goes to the backup, unless the user changed it.
+        string port = Path.Combine(root, "versions", "port"), newer = Path.Combine(root, "versions", "p075"), older = Path.Combine(root, "versions", "p073"), kept = Path.Combine(root, "versions", "kept");
+        void Put(string folder, string name, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(folder, name))!);
+            File.WriteAllText(Path.Combine(folder, name), text);
+        }
+        foreach (var (name, text) in new[] { ("vodka.exe", "0.7.5"), (@"shader-replace\a.bin", "a5"), (@"shader-replace\new.bin", "n5"), (@"shader-replace\tuned.bin", "t5"), (@"cache\pso.bin", "packaged"), ("settings.ini", "stock") })
+        {
+            Put(newer, name, text);
+            Put(port, name, text);
+        }
+        Put(older, "vodka.exe", "0.7.3");
+        Put(older, @"shader-replace\a.bin", "a3");
+        Put(older, "settings.ini", "stock 0.7.3");
+        Put(port, @"shader-replace\tuned.bin", "changed by the user");
+        Put(port, "settings.ini", "mine");
+        Put(port, @"cache\pso.bin", "built here");
+        Put(port, @"shader-replace\mine.bin", "added by the user");
+        Catalog.Lay(port, older, kept, newer);
+        string Read(string folder, string name) => File.Exists(Path.Combine(folder, name)) ? File.ReadAllText(Path.Combine(folder, name)) : "-";
+        Check("versions: an older version replaces the files it has, the ones in place kept in backup", Read(port, "vodka.exe") == "0.7.3" && Read(port, @"shader-replace\a.bin") == "a3" && Read(kept, "vodka.exe") == "0.7.5" && Read(kept, @"shader-replace\a.bin") == "a5");
+        Check("versions: what only the newer version brought is moved to the backup", Read(port, @"shader-replace\new.bin") == "-" && Read(kept, @"shader-replace\new.bin") == "n5");
+        Check("versions: a file the user changed or added, the settings and the cache stay", Read(port, @"shader-replace\tuned.bin") == "changed by the user" && Read(port, @"shader-replace\mine.bin") == "added by the user"
+            && Read(port, "settings.ini") == "mine" && Read(port, @"cache\pso.bin") == "built here" && Read(kept, "settings.ini") == "-" && Read(kept, @"cache\pso.bin") == "-");
+
+        // A plain update (no package to compare) removes nothing; one that fails puts everything back.
+        string plain = Path.Combine(root, "versions", "plain");
+        Put(plain, "vodka.exe", "0.7.5");
+        Put(plain, @"shader-replace\new.bin", "n5");
+        Catalog.Lay(plain, older, Path.Combine(root, "versions", "kept2"));
+        Check("versions: without the package being left, nothing is removed", Read(plain, "vodka.exe") == "0.7.3" && Read(plain, @"shader-replace\new.bin") == "n5");
+        string broken = Path.Combine(root, "versions", "broken");
+        Put(broken, "vodka.exe", "0.7.5");
+        Put(broken, @"shader-replace\new.bin", "n5");
+        Put(newer, @"zz\last.bin", "x");
+        Put(broken, @"zz\last.bin", "x");
+        string blocked = Path.Combine(root, "versions", "kept3");
+        Put(blocked, "zz", "a file where the backup needs a folder");
+        bool failed = false;
+        try { Catalog.Lay(broken, older, blocked, newer); } catch (IOException) { failed = true; }
+        Check("versions: a change that fails half-way puts every file back", failed && Read(broken, "vodka.exe") == "0.7.5" && Read(broken, @"shader-replace\new.bin") == "n5" && Read(broken, @"zz\last.bin") == "x",
+            $"{Read(broken, "vodka.exe")} {Read(broken, @"shader-replace\new.bin")} {Read(broken, @"zz\last.bin")}");
     }
 
     // The multiplayer mod in a port's folder: put in, set aside for a solo game, put back, taken out; a file it
@@ -592,6 +696,20 @@ static class SelfTest
         }
         Check("the runtime download is offered only while a runtime is missing", before && !Catalog.RuntimesMissing(vodka) && !Catalog.RuntimesMissing(Ports.Inspect(stage)! with { Core = Path.Combine(port, "vodka.exe") }));
         Check("a failing script is reported with its exit code", Code(() => Catalog.GetRuntimes(vodka, "Streamline", _ => { })) == "runtimes");
+
+        // Reflex 2 Frame Warp: only a VODKA whose script names the component (0.7.5), only on a GeForce RTX.
+        Gpu rtx = Catalog.Describe("NVIDIA GeForce RTX 4070", 12288), radeon = Catalog.Describe("AMD Radeon RX 9070 XT", 16384);
+        bool older = Catalog.ReadsFrameWarp(vodka, rtx);
+        File.WriteAllText(Path.Combine(spaced, @"scripts\get-runtimes.ps1"),
+            "param([ValidateSet('D3D12','DLSS','DLSSLATEWARP')][string[]]$Components)\nSet-Content (Join-Path $PSScriptRoot 'got.txt') ($Components -join '+')\n");
+        Check("Frame Warp is offered to a VODKA whose script knows it, on an RTX, and to nothing else",
+            !older && Catalog.ReadsFrameWarp(vodka, rtx) && !Catalog.ReadsFrameWarp(vodka, radeon) && !Catalog.ReadsFrameWarp(vodka with { Kind = "LarpCity" }, rtx)
+            && !Catalog.ReadsFrameWarp(Ports.Inspect(port)!, rtx));
+        Catalog.GetRuntimes(vodka, Catalog.FrameWarpComponent, _ => { });
+        bool absent = !Catalog.FrameWarpInstalled(vodka);
+        File.WriteAllText(Path.Combine(spaced, @"dlss\nvngx_latewarp.dll"), "x");
+        Check("Frame Warp is asked of VODKA's script by its component, and found in dlss",
+            File.ReadAllText(Path.Combine(spaced, @"scripts\got.txt")).Trim() == "DLSSLATEWARP" && absent && Catalog.FrameWarpInstalled(vodka));
     }
 
     // On copies of one real save: read, put aside, import, give back.

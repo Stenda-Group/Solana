@@ -43,6 +43,7 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
 | [VODKA](https://github.com/skuza-oss/vodka) | Focused on frame rate: NVIDIA RTX, AMD Radeon experimental | ✅ |
 | [Clancy](https://github.com/ka1qux/clancy-larp) | NVIDIA, AMD and Intel, with its own launcher | ✅ new |
 | [Funk Larp](https://github.com/funkyraptorzz/funk-larp) | Tuned on a GeForce RTX | ✅ new |
+| [larp-amd](https://github.com/iceboerg00/larp-amd) | For AMD Radeon RX 6000 and newer, with its own launcher | ✅ new |
 | [VIctory Bogdy](https://github.com/ByBogdy/victory-bogdy) | Made for AMD Radeon cards | ✅ new |
 
 Solana tells you, for each port, whether it works with your card. *New*: multiplayer has just been opened on

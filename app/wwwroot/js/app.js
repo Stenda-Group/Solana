@@ -153,6 +153,27 @@ function showNotes(title, text) {
   document.body.append(el);
 }
 
+// A port's recent releases, in a window; answers the tag chosen, or nothing.
+function pickVersion(v) {
+  return new Promise(resolve => {
+    const el = document.createElement('div'), off = S.running || !!S.task;
+    el.className = 'modal';
+    const day = d => { const x = new Date(d); return isNaN(x) ? '' : x.toLocaleDateString(language(), { day: '2-digit', month: '2-digit', year: 'numeric' }); };
+    const tag = (cls, text) => `<span class="tag ${cls}">${text}</span>`;
+    const row = r => `<div class="extra"><div class="grow"><b>${esc(r.tag)}</b> <span class="muted small">${[day(r.date), r.size ? fmtSize(r.size) : ''].filter(Boolean).join(' · ')}</span>
+        <div class="row" style="margin-top:4px">${r.installed ? tag('ok', ICON.check + t('ver.installed')) : ''}${r.latest ? tag('gold', t('ver.latest')) : ''}${r.previous ? tag('cyan', t('ver.previous')) : ''}${r.prerelease ? tag('warn', t('ver.pre')) : ''}${r.ok ? '' : tag('', t('ver.none'))}</div></div>
+      ${r.ok && !r.installed ? `<button class="btn small ${r.previous ? 'primary' : ''}" data-tag="${esc(r.tag)}" ${off ? 'disabled' : ''}>${r.previous ? t('ver.back') : t('upd.installNow')}</button>` : ''}</div>`;
+    el.innerHTML = `<div class="box wide"><h3>${t('ver.of', esc(v.kind + ' ' + v.version))}</h3>
+      <div style="display:grid;gap:12px;max-height:56vh;overflow-y:auto;padding-right:6px">${v.list.length ? v.list.map(row).join('') : `<p>${t('ver.empty')}</p>`}</div>
+      <div class="row"><span class="grow"></span><button class="btn" data-x="">${t('lib.close')}</button></div></div>`;
+    const done = picked => { el.remove(); document.removeEventListener('keydown', key, true); resolve(picked); };
+    const key = e => { if (e.key === 'Escape') { e.preventDefault(); done(null); } };
+    el.addEventListener('click', e => { const b = e.target.closest('[data-tag]'); if (b && !b.disabled) done(b.dataset.tag); else if (e.target.closest('[data-x]') || e.target === el) done(null); });
+    document.addEventListener('keydown', key, true);
+    document.body.append(el);
+  });
+}
+
 // ---------- Pages ----------
 function homePage() {
   if (scanning && !S.port) return `<div class="welcome rise"><div class="kicker">${t('welcome.kicker')}</div><h1><span class="grad">Solana</span></h1><p class="lead">${t('scan.title')}<br><span class="small">${t('scan.hint')}</span></p><div class="scanline"><i></i></div></div>`;
@@ -225,6 +246,7 @@ function portRow(x) {
         ${u?.available && familyOf(x.id)?.notes ? `<button class="btn small ghost" data-act="notes" data-id="${x.id}">${t('lib.notes')}</button>` : ''}
         ${u?.available ? `<button class="btn small primary" data-act="installUpdate" ${f} ${busy || S.running ? 'disabled' : ''}>${ICON.down}${t('upd.installNow')}</button>` : ''}
         ${u?.canRollback ? `<button class="btn small" data-act="rollback" ${f} ${busy || S.running ? 'disabled' : ''}>${t('upd.rollback')}</button>` : ''}
+        ${x.versions ? `<button class="btn small" data-act="versions" ${f} ${busy ? 'disabled' : ''}>${t('ver.title')}</button>` : ''}
         ${x.canRuntimes ? `<button class="btn small" data-act="runtimes" ${f} ${busy ? 'disabled' : ''}>${ICON.down}${t('upd.runtimes')}</button>` : ''}
         ${u ? icon('checkUpdate', ICON.refresh, t('upd.check'), '', busy) : ''}
         ${icon('open', ICON.folder, t('lib.folder'), 'data-what="folder"')}
@@ -390,6 +412,8 @@ function extrasHtml(p, off) {
       ${sw(p.mfg.on, 'mfg', '', off || !canSwitch)}</div>
     <div class="extra"><div class="grow"><b>Intel XeSS</b><div class="muted small">${p.xess.reads ? t('xess.hint') : t('xess.no', esc(p.kind))}</div>
       ${p.xess.reads ? `<div class="row" style="margin-top:6px">${p.xess.file ? ready(t('xess.ready')) : get('xess', t('xess.get'))}</div>` : ''}</div></div>
+    ${p.frameWarp.reads ? `<div class="extra"><div class="grow"><b>NVIDIA Reflex 2 Frame Warp</b><div class="muted small">${t('fw.hint')}</div>
+      <div class="row" style="margin-top:6px">${p.frameWarp.file ? ready(t('fw.ready')) : get('framewarp', t('fw.get'))}</div></div></div>` : ''}
   </div>`;
 }
 
@@ -779,6 +803,13 @@ const ACTIONS = {
   checkUpdate: d => act('checkUpdate', d.folder ? { folder: d.folder } : {}),
   installUpdate: d => act('installUpdate', { folder: d.folder }),
   rollback: d => act('rollback', { folder: d.folder }),
+  // Earlier versions: the list is asked of GitHub when it is opened, the chosen one goes the way of an update.
+  versions: async d => {
+    let v;
+    try { v = await call('versions', { folder: d.folder }); } catch (e) { return toast(errorText(e), 'bad'); }
+    const tag = await pickVersion(v);
+    if (tag && await ask({ title: t('ver.askT', `${v.kind} ${tag}`), text: t('ver.askD'), ok: t('upd.installNow') })) act('installVersion', { folder: d.folder, tag });
+  },
   runtimes: d => act('runtimes', { folder: d.folder }),
   open: d => call('open', { what: d.what, folder: d.folder }).catch(e => toast(errorText(e), 'bad')),
   cancelSettings: () => { pending.clear(); render(false); },

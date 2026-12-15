@@ -51,6 +51,8 @@ sealed partial class Bridge
             case "checkUpdate": CheckUpdates(m); lock (_lock) return State();
             case "installUpdate": Update(install: true, Target(m)); lock (_lock) return State();
             case "rollback": Rollback(Target(m)); lock (_lock) return State();
+            case "versions": return VersionsState(Target(m));
+            case "installVersion": InstallVersion(Target(m), m["tag"]?.GetValue<string>() ?? ""); lock (_lock) return State();
             case "portInfo": return Summary(Target(m));
             case "fg": SetFgBackend(m["backend"]?.GetValue<string>() ?? ""); lock (_lock) return State();
             case "runtimes": Runtimes(Target(m)); lock (_lock) return State();
@@ -458,6 +460,14 @@ sealed partial class Bridge
     void InstallExtra(string id)
     {
         var port = RequirePort();
+        if (id == "framewarp")
+        {
+            // VODKA's own downloader fetches it and checks its SHA-256 and NVIDIA's signature.
+            if (!Catalog.ReadsFrameWarp(port, _gpu)) throw new AppError("invalid_value", id);
+            if (Ports.GameRunning()) throw new AppError("game_running");
+            Job("runtimes", "Reflex 2 Frame Warp", _ => Catalog.GetRuntimes(port, Catalog.FrameWarpComponent, Log));
+            return;
+        }
         var extra = id == "mfg" ? Catalog.Mfg : id == "xess" && Catalog.ReadsXess(port) ? Catalog.Xess : throw new AppError("invalid_value", id);
         if (Ports.GameRunning()) throw new AppError("game_running");
         // An external unlocker hooks Streamline: without NVIDIA's files the ports do not even load it.
@@ -661,18 +671,14 @@ sealed partial class Bridge
                     var offer = Catalog.Offer(port.Def.Id, _gpu) ?? throw new AppError("feed", port.Kind);
                     // A port that names no version (unpacked by hand) is offered the latest once: the stamp then tells.
                     if (port.Version.Length > 0 && Catalog.ParseVersion(offer.Tag) <= Catalog.ParseVersion(port.Version)) { Found(port, null); SetUpdate(port, "latest", port.Version); return; }
+                    // The version the user chose to leave (Versions): never put back by itself, installed when asked.
+                    bool kept;
+                    lock (_lock) kept = _s.For(port.Folder).HeldTag == offer.Tag;
                     Found(port, offer.Tag);
-                    SetUpdate(port, "available", offer.Tag);
+                    SetUpdate(port, kept ? "held" : "available", offer.Tag);
                     // By itself (the automatic setting) only when nothing is being played; asked for, it says why it cannot.
-                    if (!install && (!auto || Ports.GameRunning())) return;
-                    if (Ports.GameRunning()) throw new AppError("game_running");
-                    SetUpdate(port, "downloading", offer.Tag);
-                    Catalog.UpdateOver(port, offer, Path.Combine(StoreOf(port), "Backups"), progress);
-                    Ports.WriteStamp(port.Folder, offer.Id, offer.Tag);
-                    Found(port, null);
-                    SetUpdate(port, "installed", offer.Tag);
-                    // A newer VODKA may pin newer runtimes: its script fetches only what changed.
-                    if (Catalog.HasRuntimeScript(port)) Catalog.GetRuntimes(port, Catalog.BaseRuntimes, Log);
+                    if (!install && (!auto || kept || Ports.GameRunning())) return;
+                    LayOver(port, offer, null, "", progress);
                     return;
                 }
                 var installer = Installer(port);
@@ -697,6 +703,69 @@ sealed partial class Bridge
                 finally { try { installer.CleanStage(stage); } catch (IOException) { } catch (UnauthorizedAccessException) { } }
                 Found(port, null);
                 SetUpdate(port, "installed", latest.Tag);
+            });
+            Refresh(port);
+        }
+        catch (Exception ex) when (ex is not AppError { Code: "busy" })
+        {
+            SetUpdate(port, "failed", ex is AppError e ? e.Code + (e.Detail.Length > 0 ? ": " + e.Detail : "") : ex.Message);
+            throw;
+        }
+    }
+
+    // One release's package laid over the port, as an update does; hold: the tag the automatic update then leaves alone.
+    void LayOver(PortInfo port, Offer offer, Offer? leaving, string hold, Action<int> progress)
+    {
+        if (Ports.GameRunning()) throw new AppError("game_running");
+        SetUpdate(port, "downloading", offer.Tag);
+        Catalog.UpdateOver(port, offer, Path.Combine(StoreOf(port), "Backups"), progress, leaving);
+        Ports.WriteStamp(port.Folder, offer.Id, offer.Tag);
+        lock (_lock) { _s.For(port.Folder).HeldTag = hold; _s.Save(); }
+        // After an older version the card goes on saying that a newer one exists.
+        Found(port, hold.Length > 0 ? hold : null);
+        SetUpdate(port, hold.Length > 0 ? "held" : "installed", hold.Length > 0 ? hold : offer.Tag);
+        // Another VODKA may pin other runtimes: its script fetches only what changed.
+        if (Catalog.HasRuntimeScript(port)) Catalog.GetRuntimes(port, Catalog.BaseRuntimes, Log);
+    }
+
+    // Earlier versions: every family but LarpCity, whose updates are its own UPDATE archives with their own go-back.
+    static bool Versioned(PortInfo port) => Updatable(port) && port.Kind != "LarpCity";
+
+    // The family's recent releases, the installed one and the one the port was before its last change.
+    object VersionsState(PortInfo port)
+    {
+        if (!Versioned(port)) throw new AppError("update_unavailable");
+        var releases = Catalog.Releases(port.Def, _gpu);
+        string previous = Catalog.PreviousVersion(Path.Combine(StoreOf(port), "Backups"), port.Kind, port.Version);
+        string latest = releases.FirstOrDefault(r => !r.Prerelease)?.Tag ?? "";
+        return new
+        {
+            folder = port.Folder, kind = port.Kind, version = port.Version,
+            list = releases.Select(r => new
+            {
+                tag = r.Tag, date = r.Date, prerelease = r.Prerelease, size = r.Offer?.Size ?? 0, ok = r.Offer != null,
+                installed = Catalog.SameVersion(r.Tag, port.Version), previous = Catalog.SameVersion(r.Tag, previous), latest = r.Tag == latest,
+            }),
+        };
+    }
+
+    // A chosen release, older or newer, through the same path as an update.
+    void InstallVersion(PortInfo port, string tag)
+    {
+        if (!Versioned(port)) throw new AppError("update_unavailable");
+        try
+        {
+            Job("update", $"{port.Kind} {port.Version}", progress =>
+            {
+                var releases = Catalog.Releases(port.Def, _gpu);
+                var chosen = releases.FirstOrDefault(r => r.Tag == tag)?.Offer ?? throw new AppError("invalid_value", tag);
+                string latest = releases.FirstOrDefault(r => !r.Prerelease)?.Tag ?? "";
+                // Going down: the package being left is read too, to take out what only it brought (Catalog.Lay).
+                // One that can no longer be read (unknown version, no SHA-256) leaves those files in place.
+                Offer? leaving = Catalog.ParseVersion(tag) < Catalog.ParseVersion(port.Version)
+                    ? releases.FirstOrDefault(r => Catalog.SameVersion(r.Tag, port.Version))?.Offer : null;
+                if (leaving == null && Catalog.ParseVersion(tag) < Catalog.ParseVersion(port.Version)) Log($"update: {port.Kind} {port.Version} has no package to compare, the files only it brought stay");
+                LayOver(port, chosen, leaving, Catalog.HoldAfter(tag, latest), progress);
             });
             Refresh(port);
         }
@@ -847,6 +916,7 @@ sealed partial class Bridge
                 // builtIn: LarpCity unlocks RTX 40/50 itself, with no file.
                 mfg = new { on = mfgOn, file = Catalog.ExtraInstalled(port, Catalog.Mfg), builtIn = port.Script && _gpu.Series is 40 or 50 },
                 xess = new { reads = Catalog.ReadsXess(port), file = Catalog.ExtraInstalled(port, Catalog.Xess) },
+                frameWarp = new { reads = Catalog.ReadsFrameWarp(port, _gpu), file = Catalog.FrameWarpInstalled(port) },
                 resolution = GameConfig.GetValue(settings, "resolution") ?? "", upscaler = GameConfig.GetValue(settings, "upscaler") ?? "",
                 frameGeneration = GameConfig.GetValue(settings, "frame_generation") ?? "",
                 line = Game.Plan(port, prefs).Display,
@@ -863,7 +933,7 @@ sealed partial class Bridge
             {
                 folder = p.Folder, kind = p.Kind, version = p.Version, script = p.Script, id = p.Def.Id,
                 fit = Catalog.Fit(p.Def, _gpu), online = p.Def.Online, ownLauncher = p.Def.Launch == "entry",
-                canRuntimes = Catalog.RuntimesMissing(p), update = UpdateState(p),
+                canRuntimes = Catalog.RuntimesMissing(p), update = UpdateState(p), versions = Versioned(p),
             }),
             port = selected, update, log,
             task = _task == null ? null : new { kind = _task, detail = _taskDetail, percent = _taskPercent },

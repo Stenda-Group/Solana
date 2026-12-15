@@ -19,7 +19,7 @@ sealed record PortDef(string Id, string Name, string Repo, string[] Cores, strin
     public bool Tunable => Id is "larpcity" or "cnf" or "larp" or "vodka";
 }
 
-// A port found on this PC. Kind: its family's name (LarpCity, VODKA, VIctory Bogdy, Clancy, Funk Larp, CNF, larp).
+// A port found on this PC. Kind: its family's name (LarpCity, VODKA, VIctory Bogdy, Clancy, Funk Larp, larp-amd, CNF, larp).
 // Core: its program. Script: it is started through its launch script.
 sealed record PortInfo(string Folder, string Kind, string Version, string Core, bool Script)
 {
@@ -46,6 +46,11 @@ static class Ports
             new[] { "victory-amd" }, true, Array.Empty<string>(), "game-folder.txt"),
         new("vodka", "VODKA", "skuza-oss/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
+        // larp-amd (a fork of the CNF build): its README says to unpack it and open launcher.cmd, and its release
+        // notes name data\, cache\, game-dir.txt, options.ini, launcher.ini and controls.ini as the user's.
+        // shortcut: opened through its own launcher, its package's scripts were not read; multiplayer not tried on it.
+        new("larpamd", "larp-amd", "iceboerg00/larp-amd", new[] { @"bin\larp.exe" }, "entry", null, "launcher.cmd",
+            new[] { "larp" }, false, new[] { "data" }, "game-dir.txt"),
         new("larpcity", "LarpCity", "larpcity/larp", LarpCores, "script", @"bin\launch.ps1", null,
             new[] { "larp" }, true, new[] { "data" }, "game-dir.txt"),
         // Found on the PC only: nothing of theirs is published to download.
@@ -68,7 +73,10 @@ static class Ports
         foreach (var name in new[] { "BUILD.txt", "README.txt" })
             try { if (head.Length == 0 && File.Exists(Path.Combine(folder, name))) head = File.ReadLines(Path.Combine(folder, name)).FirstOrDefault() ?? ""; }
             catch (IOException) { }
-        foreach (var def in Defs)
+        // Several families share bin\larp.exe. A port Solana installed says which one it is (its stamp), and that
+        // comes first; any other folder is told by what only its family has.
+        string stamped = StampedId(folder);
+        foreach (var def in Defs.OrderByDescending(d => d.Id == stamped))
         {
             string? exe = def.Cores.FirstOrDefault(f => File.Exists(Path.Combine(folder, f)));
             if (exe == null) continue;
@@ -76,9 +84,10 @@ static class Ports
             string? parent = Path.GetDirectoryName(folder);
             if (!exe.Contains('\\') && parent != null && Path.GetFileName(folder).Equals("bin", StringComparison.OrdinalIgnoreCase)
                 && File.Exists(Path.Combine(parent, "bin", exe))) return null;
-            bool match = def.Id switch
+            bool match = def.Id == stamped || def.Id switch
             {
                 "funk" => File.Exists(Path.Combine(folder, def.Script!)),
+                "larpamd" => File.Exists(Path.Combine(folder, def.Entry!)),  // launcher.cmd: no other larp has one
                 "larpcity" => head.Contains("LarpCity"),
                 "cnf" => head.Contains("CNF", StringComparison.OrdinalIgnoreCase),
                 _ => true,
@@ -97,7 +106,10 @@ static class Ports
         try
         {
             string stamp = Path.Combine(folder, Stamp);
-            if (File.Exists(stamp) && Regex.Match(File.ReadAllText(stamp), @"""tag""\s*:\s*""v?([\w.-]{1,40})""") is { Success: true } s) return s.Groups[1].Value;
+            // "v0.7.5" and larp-amd's "amd-4.7.4" are shown as their number.
+            if (File.Exists(stamp) && Regex.Match(File.ReadAllText(stamp), @"""tag""\s*:\s*""(?:v|amd-)?([\w.-]{1,40})""") is { Success: true } s) return s.Groups[1].Value;
+            // larp-amd unpacked by hand: only its folder may tell (larp-amd-4.7.4), nothing read in its package does.
+            if (def.Id == "larpamd") return Regex.Match(Path.GetFileName(folder), @"amd-(\d+\.\d+(\.\d+)?)") is { Success: true } a ? a.Groups[1].Value : "";
             if (Regex.Match(head, @"v(\d+\.\d+\.\d+[\w.-]*)") is { Success: true } m) return m.Groups[1].Value;
             if (File.Exists(Path.Combine(folder, "VERSION")) && Regex.Match(File.ReadLines(Path.Combine(folder, "VERSION")).FirstOrDefault() ?? "", @"\A\s*v?(\d+(\.\d+){1,3})") is { Success: true } v)
                 return v.Groups[1].Value;
@@ -107,6 +119,16 @@ static class Ports
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         return "";
+    }
+
+    static string StampedId(string folder)
+    {
+        try
+        {
+            string stamp = Path.Combine(folder, Stamp);
+            return File.Exists(stamp) ? Regex.Match(File.ReadAllText(stamp), @"""port""\s*:\s*""(\w{1,20})""").Groups[1].Value : "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
     }
 
     public static void WriteStamp(string folder, string id, string tag) =>

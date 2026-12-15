@@ -53,6 +53,10 @@ struct PosePacket {
     uint8_t motion;       // MOTION_* bits
 };
 constexpr uint8_t MOTION_AIM = 1;  // weapon raised (aim camera, or a shot in the last moments)
+// Since 0.5.6 (ignored before): what the body must be seen doing, sent from the moment it starts.
+constexpr uint8_t MOTION_ENTERING = 2;  // getting into a vehicle; the seat in the POSE_SEAT bits of flags
+constexpr uint8_t MOTION_RAGDOLL = 4;   // fallen, knocked down
+constexpr uint8_t MOTION_YOUR_CAR = 8;  // with MOTION_ENTERING: the vehicle is the receiver's own
 struct ChatPacket {
     char text[CHAT_MAX];  // UTF-8, zero-terminated
 };
@@ -107,7 +111,8 @@ struct HitPacket {
     uint16_t reserved;
 };
 constexpr uint16_t HIT_YOUR_CAR = 0xFFFF;
-constexpr uint16_t HIT_TAKEN = 1;  // in reserved, amount 0: the guest drives off in this copied parked car; the host removes its own
+constexpr uint16_t HIT_TAKEN = 1;  // in reserved, amount 0: the sender drives off in its copy of this parked car, which is the sender's from now
+                                   // (target: one of the host's vehicles, or since 0.5.6 HIT_YOUR_CAR, the receiver's own parked car)
 constexpr int WORLD_PER_PACKET = 20;  // 8 + 8 + 20 x 56 = 1136 bytes: under the 1200 a VPN tunnel carries whole
 struct WorldHeader {
     uint32_t timeMs;      // host's clock

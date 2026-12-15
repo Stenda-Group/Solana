@@ -41,6 +41,7 @@ sealed class PortPrefs
     public bool Mods { get; set; } = true;        // the port loads its mods folder
     public bool? Ultrawide { get; set; }          // VODKA fills a screen that is not 16:9; unset: on when the screen is wider
     public string ResolutionBefore { get; set; } = "";  // LarpCity's own output size, put back when VI-Ultrawide is switched off
+    public string HeldTag { get; set; } = "";     // the release the user chose an older version than: the automatic update leaves it alone
 }
 
 // The launcher's own settings, kept in %LOCALAPPDATA%\Solana\settings.json.

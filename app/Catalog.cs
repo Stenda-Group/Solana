@@ -96,6 +96,8 @@ static class Catalog
     //   VIctory Bogdy 2.1: "AMD Radeon is tested in play; NVIDIA is experimental".
     //   Clancy: NVIDIA (with its shader-heap step), AMD and Intel.
     //   Funk Larp: built and tuned on a GeForce RTX; nothing said of the other cards.
+    //   larp-amd: "runs well on AMD Radeon cards (RX 6000, RX 7000, RX 9000), and it works on NVIDIA and Intel
+    //     too"; "RX 5000, Vega or GTX 10 cards: not supported: mesh shaders are needed (RX 6000 / RTX 2000 or newer)".
     public static string Fit(PortDef def, Gpu gpu) => def.Id switch
     {
         "larpcity" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
@@ -105,22 +107,27 @@ static class Catalog
         "victory" => gpu.Vendor == "amd" ? "ok" : gpu.Vendor == "nvidia" ? "experimental" : "untested",
         "clancy" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
         "funk" => gpu.Rtx ? "ok" : "untested",
+        "larpamd" => gpu.Rtx || (gpu.Vendor == "intel" && Regex.IsMatch(gpu.Name, @"\bArc\b", RegexOptions.IgnoreCase)) ? "ok"
+            : Regex.IsMatch(gpu.Name, @"\bVega\b|\bGTX\s*10\d\d", RegexOptions.IgnoreCase) ? "no"
+            : gpu.Vendor == "amd" && Regex.Match(gpu.Name, @"\bRX\s*(\d{3,4})", RegexOptions.IgnoreCase) is { Success: true } rx ? (rx.Groups[1].Value is { Length: 4 } n && n[0] >= '6' ? "ok" : "no")
+            : "untested",
         _ => "untested",
     };
 
     // The archive of a release to install for this PC: the family's Windows package (LarpCity: the card's own).
-    static Regex AssetOf(PortDef def, Gpu gpu, string kind = "FULL") => new(def.Id switch
+    internal static Regex AssetOf(PortDef def, Gpu gpu, string kind = "FULL") => new(def.Id switch
     {
         "larpcity" => gpu.Variant == "nvidia" ? $@"\Alarp-v[\d.]+-windows(-nvidia)?-{kind}\.zip\z" : $@"\Alarp-v[\d.]+-{gpu.Variant}-windows-{gpu.Variant}-{kind}\.zip\z",
         "vodka" => @"\Avodka-win64\.zip\z",
         "victory" => @"\Avictory-bogdy-v[\w.]+-windows-x64[\w.-]*\.zip\z",
         "clancy" => @"\AClancy-[\d.]+\.zip\z",
         "funk" => @"\Afunk-larp-v[\w.]+-win64\.zip\z",
+        "larpamd" => @"\Alarp-amd-[\d.]+\.zip\z",
         _ => @"\A\z",
     }, RegexOptions.IgnoreCase);
 
     // The order the page shows them in.
-    public static readonly string[] Listed = { "larpcity", "vodka", "victory", "clancy", "funk" };
+    public static readonly string[] Listed = { "larpcity", "vodka", "victory", "clancy", "funk", "larpamd" };
 
     // The latest stable release of one family, or null when it carries nothing for this PC.
     public static Offer? Latest(PortDef def, Gpu gpu)
@@ -155,6 +162,63 @@ static class Catalog
     }
 
     public static Offer? Offer(string id, Gpu gpu) => Offers(gpu).offers.FirstOrDefault(o => o.Id == id);
+
+    // ---------------------------------------------------------------- earlier versions
+
+    // One release of a family. Offer: its package for this PC, or null when it has none or when GitHub publishes no
+    // SHA-256 for it (older releases): what cannot be verified is not installed, as for the latest one.
+    public sealed record Release(string Tag, string Date, bool Prerelease, Offer? Offer);
+
+    // The family's recent releases, newest first. Asked only when the user opens the list, and kept 20 minutes (Api).
+    public static List<Release> Releases(PortDef def, Gpu gpu)
+    {
+        try { return ReadReleases(def, gpu, Api(def.Repo + "/releases?per_page=12")); }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or OperationCanceledException or KeyNotFoundException or InvalidOperationException)
+        {
+            throw new AppError("feed", def.Name);
+        }
+    }
+
+    internal static List<Release> ReadReleases(PortDef def, Gpu gpu, JsonElement feed)
+    {
+        var pattern = AssetOf(def, gpu);
+        var list = new List<Release>();
+        foreach (var release in feed.EnumerateArray())
+        {
+            string tag = release.GetProperty("tag_name").GetString() ?? "";
+            // A tag is written in the port's stamp and shown: only the plain ones are taken.
+            if (!Regex.IsMatch(tag, @"\A[\w.-]{1,40}\z") || (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)) continue;
+            bool pre = release.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True;
+            Offer? offer = null;
+            foreach (var asset in release.GetProperty("assets").EnumerateArray())
+                if (offer == null && pattern.IsMatch(asset.GetProperty("name").GetString() ?? "") && Asset(def.Repo, tag, asset) is { } a)
+                    offer = new Offer(def.Id, def.Name, tag, gpu.Variant, pre, a.url, a.digest, a.size, $"https://github.com/{def.Repo}/releases/tag/{tag}", Fit(def, gpu) != "no", false);
+            list.Add(new Release(tag, release.TryGetProperty("published_at", out var date) ? date.GetString() ?? "" : "", pre, offer));
+        }
+        return list;
+    }
+
+    // "v0.7.3" and "0.7.3" are one version.
+    public static bool SameVersion(string tag, string version) =>
+        version.Length > 0 && (tag.TrimStart('v').Equals(version.TrimStart('v'), StringComparison.OrdinalIgnoreCase)
+            || (ParseVersion(tag) is var v && v == ParseVersion(version) && v != new Version(0, 0, 0)));
+
+    // After the user installs a version by hand: the tag the automatic update must not put back by itself. It is the
+    // latest release while the chosen one is older; choosing the latest (or a newer pre-release) holds nothing.
+    public static string HoldAfter(string installed, string latest) =>
+        latest.Length > 0 && ParseVersion(installed) < ParseVersion(latest) ? latest : "";
+
+    // The version the port was before its last change: each update names its backup folder <Kind>-<version>-<date>.
+    public static string PreviousVersion(string backups, string kind, string installed)
+    {
+        try
+        {
+            return Directory.GetDirectories(backups).Select(d => Regex.Match(Path.GetFileName(d), $@"\A{Regex.Escape(kind)}-(.+)-(\d{{8}}-\d{{6}})\z"))
+                .Where(m => m.Success && !SameVersion(m.Groups[1].Value, installed)).OrderByDescending(m => m.Groups[2].Value, StringComparer.Ordinal)
+                .Select(m => m.Groups[1].Value).FirstOrDefault() ?? "";
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
 
     // What GitHub last answered to a question, kept in the app's folder; within: only if it is that recent.
     internal static JsonElement? Saved(string file, TimeSpan? within = null)
@@ -443,60 +507,104 @@ static class Catalog
         if (proc.ExitCode != 0) throw new AppError("runtimes", $"exit {proc.ExitCode}");
     }
 
+    // NVIDIA Reflex 2 Frame Warp (VODKA 0.7.5): one NVIDIA-signed file, optional, that VODKA's script fetches into
+    // dlss\ on request. The option itself is VODKA's own (frame_warp in settings.ini, or F10): it has no launch variable.
+    public const string FrameWarpComponent = "DLSSLATEWARP";
+    public static string FrameWarpDll(PortInfo port) => Path.Combine(Path.GetDirectoryName(port.Core)!, @"dlss\nvngx_latewarp.dll");
+    public static bool FrameWarpInstalled(PortInfo port) => File.Exists(FrameWarpDll(port));
+
+    // Offered where it can work: a VODKA whose script names the component (an older one refuses it), on a GeForce RTX.
+    public static bool ReadsFrameWarp(PortInfo port, Gpu gpu)
+    {
+        if (port.Kind != "VODKA" || !gpu.Rtx || !HasRuntimeScript(port)) return false;
+        try { return File.ReadAllText(RuntimeScript(port)).Contains(FrameWarpComponent, StringComparison.Ordinal); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     // A newer VODKA is its whole package again: each file it brings replaces the one in place, which is kept in
     // backup first; nothing else in the folder is touched (downloaded runtimes, caches, the user's files).
     // In a port's folder, the user's own: an update never replaces one that exists.
     static readonly HashSet<string> UserOwned = new(StringComparer.OrdinalIgnoreCase)
     {
         "data", "cache", "logs", "mods", "options.ini", "controls.ini", "settings.ini", "game-dir.txt", "game-folder.txt", "user.ps1", "user.env", Ports.Stamp,
+        "launcher.ini", @"bin\controls.ini",  // larp-amd: its launcher's choices, and the keys it also reads beside larp.exe
     };
+    static bool Owned(string name) => UserOwned.Contains(name.Split('\\')[0]) || UserOwned.Contains(name);
 
-    public static void UpdateOver(PortInfo port, Offer offer, string backups, Action<int> progress)
+    // leaving: the package of the version being left, when an older one is installed over it (see Lay).
+    public static void UpdateOver(PortInfo port, Offer offer, string backups, Action<int> progress, Offer? leaving = null)
     {
-        string root = port.Folder, zip = Path.Combine(Path.GetTempPath(), $"solana-{Guid.NewGuid():N}.zip"), stage = zip + ".d";
+        string zip = Path.Combine(Path.GetTempPath(), $"solana-{Guid.NewGuid():N}.zip"), stage = zip + ".d", old = zip + ".old";
         string backup = Path.Combine(backups, $"{port.Kind}-{port.Version}-{DateTime.Now:yyyyMMdd-HHmmss}");
-        var replaced = new List<string>();
         try
         {
-            Download(offer.Url, offer.Digest, offer.Size, zip, progress);
+            // Everything is downloaded and unpacked before the first file of the port is touched.
+            Download(offer.Url, offer.Digest, offer.Size, zip, leaving == null ? progress : p => progress(p / 2));
             Extract(zip, stage);
             if (Ports.Inspect(stage) == null) throw new AppError("archive", "no port inside");
-            try
+            if (leaving != null)
             {
-                foreach (var file in Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories))
-                {
-                    string name = Path.GetRelativePath(stage, file), live = Files.Guarded(root, name), kept = Files.Guarded(backup, name);
-                    // What the user set or made stays as it is, whatever the archive brings (a fresh options.ini...).
-                    if (UserOwned.Contains(name.Split('\\')[0]) && File.Exists(live)) continue;
-                    Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
-                    Directory.CreateDirectory(Path.GetDirectoryName(live)!);
-                    if (File.Exists(live)) File.Copy(live, kept);
-                    replaced.Add(name);
-                    File.Copy(file, live, overwrite: true);
-                }
+                Download(leaving.Url, leaving.Digest, leaving.Size, old, p => progress(50 + p / 2));
+                Extract(old, old + ".d");
             }
-            catch
-            {
-                // Back to the files as they were: the ones that existed are restored, the new ones removed.
-                foreach (var name in replaced)
-                {
-                    string live = Path.Combine(root, name), kept = Path.Combine(backup, name);
-                    if (File.Exists(kept)) File.Copy(kept, live, overwrite: true);
-                    else File.Delete(live);
-                }
-                throw;
-            }
+            Lay(port.Folder, stage, backup, leaving == null ? null : old + ".d");
         }
         finally
         {
             File.Delete(zip);
-            if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
+            File.Delete(old);
+            foreach (var dir in new[] { stage, old + ".d" }) if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true);
+        }
+    }
+
+    // The file part of an update: each file of the unpacked package (stage) replaces the one in place, kept in backup.
+    // leaving: the unpacked package of the version being left, for an older version laid over a newer one. What
+    // that package brought and this one does not have would stay behind (VODKA refuses a shader-replace that is not
+    // its own): such a file is moved to the backup, and only while it is still byte for byte the package's own.
+    // Nothing else is ever removed: a file no package is known to have brought is somebody's.
+    internal static void Lay(string root, string stage, string backup, string? leaving = null)
+    {
+        var replaced = new List<string>();
+        try
+        {
+            foreach (var file in Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories))
+            {
+                string name = Path.GetRelativePath(stage, file), live = Files.Guarded(root, name), kept = Files.Guarded(backup, name);
+                // What the user set or made stays as it is, whatever the archive brings (a fresh options.ini...).
+                if (Owned(name) && File.Exists(live)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
+                Directory.CreateDirectory(Path.GetDirectoryName(live)!);
+                if (File.Exists(live)) File.Copy(live, kept);
+                replaced.Add(name);
+                File.Copy(file, live, overwrite: true);
+            }
+            if (leaving == null) return;
+            foreach (var file in Directory.EnumerateFiles(leaving, "*", SearchOption.AllDirectories))
+            {
+                string name = Path.GetRelativePath(leaving, file), live = Files.Guarded(root, name), kept = Files.Guarded(backup, name);
+                if (File.Exists(Path.Combine(stage, name)) || !File.Exists(live) || Owned(name) || Files.Hash(live) != Files.Hash(file)) continue;
+                Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
+                File.Copy(live, kept);
+                replaced.Add(name);
+                File.Delete(live);
+            }
+        }
+        catch
+        {
+            // Back to the files as they were: the ones that existed are restored, the new ones removed.
+            foreach (var name in replaced)
+            {
+                string live = Path.Combine(root, name), kept = Path.Combine(backup, name);
+                if (File.Exists(kept)) File.Copy(kept, live, overwrite: true);
+                else File.Delete(live);
+            }
+            throw;
         }
     }
 
     public static Version ParseVersion(string text)
     {
-        var m = Regex.Match(text, @"\d+\.\d+\.\d+");
-        return m.Success ? Version.Parse(m.Value) : new Version(0, 0, 0);
+        var m = Regex.Match(text, @"(\d+\.\d+)(\.\d+)?");  // two numbers too: larp-amd's "amd-4.7" is 4.7.0
+        return m.Success ? Version.Parse(m.Groups[1].Value + (m.Groups[2].Success ? m.Groups[2].Value : ".0")) : new Version(0, 0, 0);
     }
 }

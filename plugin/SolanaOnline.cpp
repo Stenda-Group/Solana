@@ -675,6 +675,8 @@ struct View {
     float vx = 0, vy = 0, vz = 0;  // m/s, as measured in their game around the moment shown
     float ax = 0, ay = 0, az = 0;  // where they aim, while aiming
     bool aiming = false;
+    bool entering = false, enterYours = false, ragdoll = false;  // MOTION_*, from their latest pose
+    int enterSeat = -1;
     bool late = false;             // no pose yet for the moment shown: carried on, or held
     uint8_t flags = 0;
     uint64_t vehicle = 0;
@@ -733,6 +735,11 @@ View partnerView() {
     const Snapshot& last = q.back();
     v.aiming = (last.motion & MOTION_AIM) != 0;
     v.ax = last.ax; v.ay = last.ay; v.az = last.az;
+    // What they start doing, from the latest pose too: the body starts with them, not a render delay later.
+    v.entering = (last.motion & MOTION_ENTERING) != 0;
+    v.enterYours = (last.motion & MOTION_YOUR_CAR) != 0;
+    v.enterSeat = ((last.flags >> POSE_SEAT_SHIFT) & 15) - 2;
+    v.ragdoll = (last.motion & MOTION_RAGDOLL) != 0;
     v.posed = true;
     return v;
 }
@@ -888,30 +895,111 @@ void stepOutOf(Vehicle car) {
     logf("the partner's car went: we stepped out of it");
 }
 
-void leaveCar() {
+Vehicle g_myCar;             // the car we last sent poses of: the partner keeps a copy of it, parked where we left it
+Vehicle g_boardCar;          // the body's getting in: the car, the seat, and when its task was given (0: none)
+int g_boardSeat = -1;
+double g_boardAt = 0;
+bool g_boardGaveUp = false;  // that task ran out: no other until the partner stops getting in
+double g_enterSeen = -1e9;   // when the partner was last seen getting in
+double g_leaveAt = 0;        // the body's getting out: when its task was given (0: none)
+double g_outSince = 0;       // since when the body is out of the seat it should be in (0: it is in)
+
+bool inCar(Ped p, Vehicle car) {
+    return PED::IS_PED_IN_ANY_VEHICLE(p, FALSE, FALSE, FALSE) && PED::GET_VEHICLE_PED_IS_USING(p, FALSE) == car;
+}
+
+// Out of a seat at once. Moving a seated ped by SET_ENTITY_COORDS takes it out (the game has a KEEP_VEHICLE variant).
+void seatOut(const Vector3& at) {
+    if (!g_body.valid()) return;
+    ENTITY::SET_ENTITY_COORDS(g_body, at, FALSE, FALSE, FALSE, FALSE, 0.0f);
+    if (PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE)) {
+        // Still seated: a fresh body on foot, follow() makes it at once.
+        logf("partner body stuck in the vehicle: making a new one");
+        removeEntity(g_body);
+        g_bodyVisible = g_walking = false;
+    }
+}
+
+// The partner is out of their car: it stays where they left it, as in their game. Removed with them (until 0.5.5),
+// it vanished under the eyes of whoever stood by, was only ever seen with its owner in it, and came back from
+// nowhere when they got in again (15/12/2026).
+void parkCar() {
     g_carWanted = 0;  // a car still with the spawner goes when it comes
+    g_leaveAt = g_outSince = g_boardAt = 0;
+    if (!g_car.valid() || !g_seated) return;
+    g_seated = false;
+    if (ENTITY::DOES_ENTITY_EXIST(g_car) && !g_carWrecked) {
+        VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(g_car, 0, 1);  // nobody at the wheel: one may take it (takeOver)
+        VEHICLE::SET_VEHICLE_ENGINE_ON(g_car, FALSE, TRUE, FALSE);
+    }
+    logf("partner left their vehicle: it stays parked");
+}
+
+// The partner's car goes for good: they left the game, or drive another one.
+void removeCar() {
+    g_carWanted = 0;
+    g_leaveAt = g_outSince = g_boardAt = 0;
     if (!g_car.valid()) return;
     stepOutOf(g_car);
     // Out of the seat first: hidden with the car, the body would stay in it, invisible, with its name floating.
-    // Moving a seated ped by SET_ENTITY_COORDS takes it out of the seat (the game has a KEEP_VEHICLE variant for that).
-    if (g_body.valid()) {
+    if (g_seated && ENTITY::DOES_ENTITY_EXIST(g_car)) {
         Vector3 at = ENTITY::GET_ENTITY_COORDS(g_car, FALSE);
         at.z += 1.0f;
-        ENTITY::SET_ENTITY_COORDS(g_body, at, FALSE, FALSE, FALSE, FALSE, 0.0f);
-        if (PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE)) {
-            // Still seated: a fresh body on foot, follow() makes it at once.
-            logf("partner body stuck in the vehicle: making a new one");
-            removeEntity(g_body);
-            g_bodyVisible = g_walking = false;
-        }
+        seatOut(at);
     }
-    removeEntity(g_car);  // shortcut: the car goes with the partner who leaves it; a parked car would need its own sync
+    removeEntity(g_car);
     g_seated = g_carWrecked = false;
-    logf("partner left their vehicle");
+    logf("the partner's vehicle is gone");
+}
+
+// The body gets out as the real one did (after LuzLink's puppet, MIT): the game's own task opens the door. Three
+// seconds at most, and at once when the partner is already away from the car. True while it climbs out.
+bool climbingOut(Vehicle car, const Vector3& pos) {
+    double t = nowMs();
+    bool inside = PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE);
+    if (inside && ENTITY::DOES_ENTITY_EXIST(car) && dist2(ENTITY::GET_ENTITY_COORDS(car, FALSE), pos.x, pos.y) < 8.f * 8.f) {
+        if (g_leaveAt == 0) {
+            TASK::TASK_LEAVE_VEHICLE(g_body, car, 0, Entity{}, 0, 0);
+            g_leaveAt = t;
+        }
+        if (t - g_leaveAt < 3000) return true;
+    }
+    if (inside) seatOut(pos);
+    g_leaveAt = 0;
+    return false;
+}
+
+// The body gets in as the real one does (after LuzLink's boarding, MIT): the game's own task walks it to the door and
+// opens it, six seconds at most. Not when the car already drives, is far, or its seat is taken: then the caller
+// puts it in the seat, as before. True while it gets in.
+bool boarding(Vehicle car, int seat, float speed) {
+    double t = nowMs();
+    if (g_boardGaveUp || speed >= 1.5f || !ENTITY::DOES_ENTITY_EXIST(car) || ENTITY::IS_ENTITY_DEAD(car)) return false;
+    Vector3 a = ENTITY::GET_ENTITY_COORDS(g_body, FALSE), c = ENTITY::GET_ENTITY_COORDS(car, FALSE);
+    if (dist2(a, c.x, c.y) > 7.5f * 7.5f || std::fabs(a.z - c.z) > 4.f) return false;
+    Ped there = VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, seat);
+    if (there.valid() && there != g_body && PED::IS_PED_A_PLAYER(there)) return false;  // never pulls a player out
+    if (g_boardAt == 0 || g_boardCar != car || g_boardSeat != seat) {
+        TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE);
+        ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
+        g_walking = false;
+        if (car == g_car) VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(car, 0, 1);  // its own door, locked while it drove
+        TASK::TASK_ENTER_VEHICLE(g_body, car, 6000, seat, 2.0f, 1);
+        g_boardCar = car; g_boardSeat = seat; g_boardAt = t;
+        logf("the partner's body gets into a vehicle (seat %d)", seat);
+        return true;
+    }
+    if (t - g_boardAt > 6000) {  // the task ran out: it cannot hold the body outside
+        TASK::CLEAR_PED_TASKS_IMMEDIATELY(g_body, FALSE, FALSE);
+        g_boardAt = 0;
+        g_boardGaveUp = true;
+        return false;
+    }
+    return true;
 }
 
 void hideBody() {
-    leaveCar();
+    removeCar();
     if (!g_body.valid() || !g_bodyVisible) return;
     ENTITY::SET_ENTITY_VISIBLE(g_body, FALSE);
     ENTITY::SET_ENTITY_COLLISION(g_body, FALSE, FALSE, FALSE);
@@ -1014,6 +1102,10 @@ void damageVehicle(Vehicle car, int amount, Entity by) {
     logf("a vehicle took %d in the partner's game: body %.2f -> %.2f", amount, body, left);
 }
 
+void ownCar(Vehicle c, uint64_t model);
+Vehicle adoptCopy(uint64_t model, const Vector3& pos);  // with the copies, below
+Vehicle nearCopy(const Vector3& pos);
+
 // The spawner's answer for the partner's car.
 void partnerCarMade(SpawnJob& j) {
     g_carAsked = false;
@@ -1023,14 +1115,18 @@ void partnerCarMade(SpawnJob& j) {
         return;
     }
     if (g_car.valid() || j.model != g_carWanted) { removeEntity(j.e); return; }  // out of it, or in another one by now
-    Vehicle c = j.e;
+    ownCar(j.e, j.model);
+    logf("partner vehicle created (model 0x%016llX)", (unsigned long long)j.model);
+}
+
+// This vehicle is the partner's car from now: one just made, or one that stood here already (a copy of the host's,
+// our own car they took), which then neither vanishes nor comes back from nowhere.
+void ownCar(Vehicle c, uint64_t model) {
     g_car = c;
     g_carSteer = Steer{};
-    g_carModel = j.model;
+    g_carModel = model;
     g_carHealth = -1;
-    VEHICLE::SET_VEHICLE_ENGINE_ON(c, TRUE, TRUE, FALSE);
-    // The driver's door stays shut: a player opening it would pull the partner's body out of the seat.
-    VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(c, 0, 2);
+    g_carWrecked = g_seated = false;
     g_carLookVersion = 0;  // its parts go on again (applyLooks)
     // Only its owner's game says what happens to it. Here it is a copy, pushed about by steer() among our own traffic,
     // which is not quite where theirs is: it took hits that never were, burned and blew up with both players in it
@@ -1039,27 +1135,63 @@ void partnerCarMade(SpawnJob& j) {
     ENTITY::SET_ENTITY_INVINCIBLE(c, TRUE);
     VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(c, FALSE);
     VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(c, FALSE);
-    logf("partner vehicle created (model 0x%016llX)", (unsigned long long)j.model);
 }
 
 // In a vehicle: the same model, driven by the partner's poses, with the body at the wheel.
 void drive(const View& v, const Vector3& pos) {
-    if (g_car.valid() && (!ENTITY::DOES_ENTITY_EXIST(g_car) || g_carModel != v.vehicle)) leaveCar();
+    if (g_car.valid() && (!ENTITY::DOES_ENTITY_EXIST(g_car) || g_carModel != v.vehicle)) removeCar();
     if (!g_car.valid()) {
         g_carWanted = v.vehicle;
-        // Asked of the spawner (above); partnerCarMade takes it. Meanwhile the body stays as it is.
-        if (nowMs() >= g_nextCarTry && !g_carAsked) {
-            g_spawnTodo.push_front({JOB_PARTNER_CAR, WORLD_VEHICLE, v.vehicle, pos, v.heading, Entity{}, false});
-            g_carAsked = true;
+        // The car they got into may stand here already, as a copy of one of theirs: that one, then.
+        Vehicle here = adoptCopy(v.vehicle, pos);
+        if (here.valid()) {
+            ownCar(here, v.vehicle);
+            logf("the partner drives a vehicle that stood here: kept as their car");
+        } else {
+            // Asked of the spawner (above); partnerCarMade takes it. Meanwhile the body stays as it is.
+            if (nowMs() >= g_nextCarTry && !g_carAsked) {
+                g_spawnTodo.push_front({JOB_PARTNER_CAR, WORLD_VEHICLE, v.vehicle, pos, v.heading, Entity{}, false});
+                g_carAsked = true;
+            }
+            return;
         }
-        return;
     }
     if (!g_seated) {
-        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
-        ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
-        PED::SET_PED_INTO_VEHICLE(g_body, g_car, -1);
+        if (!inCar(g_body, g_car)) {
+            if (boarding(g_car, -1, std::hypot(v.vx, v.vy))) return;  // the car waits for it, as the real one did
+            if (g_boardAt > 0) TASK::CLEAR_PED_TASKS_IMMEDIATELY(g_body, FALSE, FALSE);  // or the task holds it outside
+            else if (g_walking) TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE);
+            ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
+            PED::SET_PED_INTO_VEHICLE(g_body, g_car, -1);
+        }
+        g_walking = false;
         g_seated = true;
+        g_boardAt = g_outSince = 0;
+        VEHICLE::SET_VEHICLE_ENGINE_ON(g_car, TRUE, TRUE, FALSE);
+        // The driver's door stays shut: a player opening it would pull the partner's body out of the seat.
+        VEHICLE::SET_VEHICLE_INDIVIDUAL_DOORS_LOCKED(g_car, 0, 2);
+        PED::SET_PED_CAN_BE_KNOCKED_OFF_VEHICLE(g_body, 1);  // never (LuzLink's value)
     }
+    // Pulled out of the seat in this game only (a bike has no door to lock): the partner still drove it in theirs, and
+    // was left invisible here (15/12/2026). Only the partner's game says who drives their car: the body goes back
+    // to the wheel, and whoever took its seat moves over.
+    if (!inCar(g_body, g_car)) {
+        double t = nowMs();
+        if (g_outSince == 0) g_outSince = t;
+        if (t - g_outSince > 4000 || (t - g_outSince > 1200 && !PED::IS_PED_BEING_JACKED(g_body))) {
+            Ped me = PLAYER::PLAYER_PED_ID();
+            if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(g_car, -1) == me) {
+                if (VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS(g_car) > 0 && VEHICLE::IS_VEHICLE_SEAT_FREE(g_car, 0)) PED::SET_PED_INTO_VEHICLE(me, g_car, 0);
+                else stepOutOf(g_car);
+            }
+            TASK::CLEAR_PED_TASKS_IMMEDIATELY(g_body, FALSE, FALSE);
+            ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
+            ENTITY::SET_ENTITY_VISIBLE(g_body, TRUE);
+            PED::SET_PED_INTO_VEHICLE(g_body, g_car, -1);
+            g_outSince = 0;
+            logf("the partner's body was out of its seat in this game only: put back at the wheel");
+        }
+    } else g_outSince = 0;
     if ((v.flags & POSE_WRECKED) && !g_carWrecked) {  // blew up in their game
         ENTITY::SET_ENTITY_INVINCIBLE(g_car, FALSE);
         VEHICLE::EXPLODE_VEHICLE(g_car, TRUE, FALSE, Entity{});
@@ -1082,27 +1214,44 @@ void drive(const View& v, const Vector3& pos) {
 
 // The partner sits in our own vehicle: the body takes that seat.
 void rideWith(Vehicle mine, int seat) {
-    if (g_car.valid()) leaveCar();
+    if (g_seated) {  // straight from their own car's seat
+        Vector3 at = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
+        at.z += 1.0f;
+        seatOut(at);
+        parkCar();
+        if (!g_body.valid()) return;
+    }
     static double nextTry = 0;
     if (ENTITY::IS_ENTITY_DEAD(mine) || nowMs() < nextTry) return;  // a wreck takes no one; a refused seat waits
-    if (!g_riding || !PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE)) {
-        nextTry = nowMs() + 1000;
-        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
-        ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
-        PED::SET_PED_INTO_VEHICLE(g_body, mine, seat);
+    if (inCar(g_body, mine)) {
+        if (!g_riding) logf("partner rides with us (seat %d)", seat);
         g_riding = true;
-        logf("partner rides with us (seat %d)", seat);
+        g_boardAt = 0;
+        return;
     }
+    // Through the door, as they do it (nobody saw them open it: they were just in the seat, 15/12/2026).
+    if (boarding(mine, seat, ENTITY::GET_ENTITY_SPEED(mine))) return;
+    nextTry = nowMs() + 1000;
+    if (g_boardAt > 0) TASK::CLEAR_PED_TASKS_IMMEDIATELY(g_body, FALSE, FALSE);
+    else if (g_walking) TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE);
+    g_walking = false;
+    g_boardAt = 0;
+    ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
+    PED::SET_PED_INTO_VEHICLE(g_body, mine, seat);
+    if (!g_riding) logf("partner rides with us (seat %d)", seat);
+    g_riding = true;
 }
 
-void stopRiding(const Vector3& pos) {
-    if (!g_riding) return;
+// True while the body still climbs out of our vehicle.
+bool stopRiding(const Vector3& pos) {
+    if (!g_riding) return false;
     if (g_body.valid()) {
-        ENTITY::SET_ENTITY_COORDS(g_body, pos, FALSE, FALSE, FALSE, FALSE, 0.0f);  // out of the seat
-        ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE);
+        Vehicle in = PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(g_body, FALSE) : Vehicle{};
+        if (in.valid() && climbingOut(in, pos)) return true;
     }
     g_riding = false;
     logf("partner got out of our vehicle");
+    return false;
 }
 
 // ---------------------------------------------------------------------------
@@ -1264,14 +1413,20 @@ void follow(const View& v) {
     }
     if (g_body.valid() && g_bodyModel != v.model) {
         logf("partner changed character");
-        leaveCar();
+        if (g_seated) { seatOut(ENTITY::GET_ENTITY_COORDS(g_body, FALSE)); parkCar(); }
         removeEntity(g_body);
         g_bodyVisible = g_walking = false;
     }
     // Dead in their game: the body falls where it stands, and is made again once they are back.
     if (v.flags & POSE_DEAD) {
         if (g_body.valid() && !g_bodyDead) {
-            leaveCar();
+            if (g_seated) {
+                Vector3 at = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
+                at.z += 1.0f;
+                seatOut(at);
+                parkCar();
+                if (!g_body.valid()) return;
+            }
             ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
             PED::SET_PED_CAN_RAGDOLL(g_body, TRUE);
             ENTITY::SET_ENTITY_HEALTH(g_body, 0, Entity{}, FALSE, FALSE);
@@ -1313,18 +1468,69 @@ void follow(const View& v) {
     if (v.flags & POSE_IN_YOUR_CAR) {  // riding in our vehicle; if we have just left it, shown where they are
         Ped me = PLAYER::PLAYER_PED_ID();
         Vehicle mine = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : Vehicle{};
+        // Out of it ourselves: they still sit in our parked car, the one they have a copy of.
+        if (!mine.valid() && g_myCar.valid() && ENTITY::DOES_ENTITY_EXIST(g_myCar)) mine = g_myCar;
         if (mine.valid()) { rideWith(mine, ((v.flags >> POSE_SEAT_SHIFT) & 15) - 2); return; }
     }
-    stopRiding(pos);
+    double now = nowMs();
+    if (stopRiding(pos)) return;
+    if (!g_body.valid()) return;
     if (v.vehicle) { drive(v, pos); return; }
-    if (g_car.valid()) {
-        leaveCar();
-        ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE);
+    if (g_seated) {  // out of their car, through its door
+        if (climbingOut(g_car, pos)) return;
+        parkCar();
+        if (!g_body.valid()) return;
+    }
+    // Their parked car goes once they are far from it: their own game lets go of it too.
+    if (g_car.valid() && (!ENTITY::DOES_ENTITY_EXIST(g_car) || dist2(ENTITY::GET_ENTITY_COORDS(g_car, FALSE), pos.x, pos.y) > 250.f * 250.f)) removeCar();
+    // Getting into a vehicle, from the moment they start: the body walks to the door with them.
+    if (v.entering) g_enterSeen = now;
+    else if (now - g_enterSeen > 700) {
+        if (g_boardAt > 0) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_boardAt = 0; }  // they gave up
+        g_boardGaveUp = false;
+    }
+    if (v.entering && v.enterSeat >= -1) {
+        Ped me = PLAYER::PLAYER_PED_ID();
+        Vehicle car;
+        if (v.enterYours) {  // ours: the one we sit in, or our parked one
+            car = PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE) ? PED::GET_VEHICLE_PED_IS_USING(me, FALSE) : g_myCar;
+        } else {  // theirs, if it is parked by them, else a copy of one of the host's standing there
+            bool theirs = g_car.valid() && ENTITY::DOES_ENTITY_EXIST(g_car) && dist2(ENTITY::GET_ENTITY_COORDS(g_car, FALSE), pos.x, pos.y) < 7.5f * 7.5f;
+            car = theirs ? g_car : nearCopy(pos);
+        }
+        if (car.valid() && boarding(car, v.enterSeat, ENTITY::GET_ENTITY_SPEED(car))) return;
+    }
+    if (g_boardAt > 0) return;  // between "getting in" and "seated": its task goes on
+    // Fallen in their game: this body falls too, by the game's own physics, and gets up as they do.
+    static bool fallen = false;
+    static double downSince = 0;
+    bool down = PED::IS_PED_RAGDOLL(g_body) || TASK::IS_PED_GETTING_UP(g_body);
+    if (v.ragdoll != fallen) {
+        fallen = v.ragdoll;
+        PED::SET_PED_CAN_RAGDOLL(g_body, v.ragdoll);
+        // After LuzLink (MIT): the game's request for a fall, 16 cells, at least 350 ms and at most 750. SET_PED_TO_RAGDOLL
+        // does not exist in this build. shortcut: never seen in game by us nor recorded by LuzLink; without it the
+        // body only stands still while they are down.
+        if (v.ragdoll && nativeExists(0x54B629567F80CD9Aull)) {
+            ENTITY::FREEZE_ENTITY_POSITION(g_body, FALSE);
+            alignas(16) uint64_t ask[16] = {0x4349E22Bull | (350ull << 32), 750};
+            BOOL ok = vh::invoke<BOOL>(0x54B629567F80CD9Aull, g_body, reinterpret_cast<Any>(ask));
+            logf("the partner fell: the game %s the body's fall", ok ? "took" : "refused");
+        }
+    }
+    if (!down) downSince = 0;
+    else if (downSince == 0) downSince = now;
+    if (v.ragdoll || (down && now - downSince < 5000)) {
+        g_bodyShownAt = now;  // shortcut: what the fall costs the body is not a hit on the partner, nor is a shot meanwhile (bodyHits)
+        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
+        if (dist2(ENTITY::GET_ENTITY_COORDS(g_body, FALSE), pos.x, pos.y) > 6.f * 6.f) ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_body, pos, FALSE, FALSE, FALSE, -1.0f);
+        return;
     }
     // Far away the ground under it may not be loaded: there it is only put in place, frozen, as before.
     Vector3 me = ENTITY::GET_ENTITY_COORDS(PLAYER::PLAYER_PED_ID(), FALSE);
     if (dist2(me, pos.x, pos.y) > 150.f * 150.f) {
-        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE); g_walking = false; }
+        if (g_walking) { TASK::CLEAR_PED_TASKS(g_body, FALSE, FALSE); g_walking = false; }
+        ENTITY::FREEZE_ENTITY_POSITION(g_body, TRUE);
         ENTITY::SET_ENTITY_COORDS_NO_OFFSET(g_body, pos, FALSE, FALSE, FALSE, -1.0f);
         ENTITY::SET_ENTITY_HEADING(g_body, v.heading);
         return;
@@ -2068,6 +2274,12 @@ void drawTag(const View& v, const Vector3& me, float k) {
     static float cx = -1, cy = -1;
     Vector3 head;
     head.x = v.x; head.y = v.y; head.z = v.z + 0.98f;  // v is the body's centre, a metre above the ground
+    // Over the body as it stands in this game, not over the pose: their car here is steered towards the pose, not put
+    // on it, so drawn at the pose the tag trailed the car by metres and sat beside the head (15/12/2026).
+    if (g_body.valid() && ENTITY::DOES_ENTITY_EXIST(g_body)) {
+        head = ENTITY::GET_ENTITY_COORDS(g_body, FALSE);
+        head.z += PED::IS_PED_IN_ANY_VEHICLE(g_body, FALSE, FALSE, FALSE) ? 0.80f : 0.98f;
+    }
     float mx = v.x - me.x, my = v.y - me.y, mz = v.z - me.z, d = std::sqrt(mx * mx + my * my + mz * mz);
     float s = std::min(1.f, std::max(0.6f, 1.1f - d / 200)), a = std::min(1.f, std::max(0.55f, 1 - std::max(0.f, d - 150) / 350));
     if (v.flags & POSE_DEAD) a *= 0.5f;
@@ -2085,7 +2297,9 @@ void drawTag(const View& v, const Vector3& me, float k) {
     } else if (!tagVisible(head)) {
         a *= 0.5f;
     }
-    if (cx < 0 || std::fabs(sx - cx) > 0.25f || std::fabs(sy - cy) > 0.25f) cx = sx, cy = sy;
+    // On screen it sits on the head, frame for frame (smoothed, it lagged behind a moving body); only the pointer
+    // around the screen's edge glides.
+    if (on || cx < 0 || std::fabs(sx - cx) > 0.25f || std::fabs(sy - cy) > 0.25f) cx = sx, cy = sy;
     else cx += (sx - cx) * 0.6f, cy += (sy - cy) * 0.6f;
 
     float h = 0.0265f * s;
@@ -2377,6 +2591,7 @@ int nearby(Ped me, bool vehicles, Entity* out, int cap) {
 // ---- host ------------------------------------------------------------------
 // What happened to the shared world since the last "world:" line of the log (worldReport).
 int g_dMade = 0, g_dDropped = 0, g_dRefused = 0, g_dRemoved = 0, g_dLooks = 0, g_dListed = 0, g_dParked = 0, g_dLooksSent = 0;
+int g_dPeds = 0, g_dVehicles = 0;  // what the game's own list of things nearby held, last round
 
 struct Tracked {
     Entity e;
@@ -2426,7 +2641,9 @@ void sendWorld(Ped me, const View& v, bool policeOnly) {
     if (std::sqrt(dist2(at, v.x, v.y)) > WORLD_SHARED + 40.f) return;  // each on their own
     static Entity found[256];
     int n = nearby(me, false, found, 128);
+    g_dPeds = n;
     n += nearby(me, true, found + n, 128);
+    g_dVehicles = n - g_dPeds;
     static WorldEntity recs[WORLD_MAX];
     int count = 0;
     // Our own vehicle and whoever sits in it travel with our pose (the guest's copy of it): not twice.
@@ -2458,7 +2675,9 @@ void sendWorld(Ped me, const View& v, bool policeOnly) {
         // 14/12/2026). One the guest takes is handed over (HIT_TAKEN) and leaves the host's street.
         bool parked = isVeh && !VEHICLE::GET_PED_IN_VEHICLE_SEAT(e, -1).valid() && VEHICLE::GET_VEHICLE_NUMBER_OF_PASSENGERS(e) == 0 &&
                       ENTITY::GET_ENTITY_SPEED(e) < 1.0f;
-        if (parked && (!withParked || e == PLAYER::GET_PLAYERS_LAST_VEHICLE())) continue;  // the host's own car stays its own
+        // Our own car, the one the partner already has as "our car" (it stays parked there since 0.5.6): not twice.
+        // One we never drove with them around goes as any parked car: it was only seen once we sat in it (15/12/2026).
+        if (parked && (!withParked || e == g_myCar)) continue;
         // People indoors stay each game's own (shop staff, the heists): sent, the guest had two clerks in one shop.
         if (!isVeh && !policeOnly && INTERIOR::GET_INTERIOR_FROM_ENTITY(e) != 0) continue;
         Vector3 p = ENTITY::GET_ENTITY_COORDS(e, FALSE);
@@ -2530,8 +2749,10 @@ void applyWorldHits() {
             if (!ENTITY::DOES_ENTITY_EXIST(k.e)) break;
             if (hp.reserved == HIT_TAKEN) {  // the guest drives off in it: theirs now, our copy of it comes from their pose
                 if (ENTITY::IS_ENTITY_A_VEHICLE(k.e) && !VEHICLE::GET_PED_IN_VEHICLE_SEAT(k.e, -1).valid()) {
-                    Entity gone = k.e;
-                    removeEntity(gone);
+                    // Kept as the copy of their car (removed and made again until 0.5.5: it blinked).
+                    if (g_car.valid() && g_car != k.e && !g_seated) removeCar();
+                    if (!g_car.valid()) ownCar(k.e, modelOf(k.e));
+                    else if (g_car != k.e) { Entity gone = k.e; removeEntity(gone); }
                     logf("the partner took one of our parked cars (#%u)", hp.target);
                 }
                 break;
@@ -2626,6 +2847,43 @@ void dropAllCopies() {
 bool isCopy(const Entity& e) {
     for (const Copy& c : g_copies) if (c.e == e) return true;
     return false;
+}
+
+uint16_t g_adoptedId = 0;
+double g_adoptedAt = 0;
+// How far the copies stand from where the partner's list puts them, since the last "world:" line.
+double g_gapSum = 0;
+float g_gapMax = 0;
+int g_gapN = 0;
+
+// The copied vehicle standing nearest to a place, within 6 m: the one the partner gets into there.
+Copy* copyAt(const Vector3& pos, uint64_t model) {
+    Copy* best = nullptr;
+    float bestD = 6.f * 6.f;
+    for (Copy& c : g_copies) {
+        if (c.kind != WORLD_VEHICLE || !c.e.valid() || c.dead || c.taken || (model && c.model != model) || !ENTITY::DOES_ENTITY_EXIST(c.e)) continue;
+        float d = dist2(ENTITY::GET_ENTITY_COORDS(c.e, FALSE), pos.x, pos.y);
+        if (d < bestD) { bestD = d; best = &c; }
+    }
+    return best;
+}
+
+Vehicle nearCopy(const Vector3& pos) {
+    Copy* c = copyAt(pos, 0);
+    return c ? Vehicle(c->e) : Vehicle{};
+}
+
+// The partner drives off in a vehicle we show as a copy of one of theirs: it is their car from now (drive), no longer
+// a copy on their list. Until 0.5.5 the copy went and another car was made in its place.
+Vehicle adoptCopy(uint64_t model, const Vector3& pos) {
+    Copy* c = copyAt(pos, model);
+    if (!c) return Vehicle{};
+    Vehicle car = c->e;
+    ENTITY::RESET_ENTITY_ALPHA(car);
+    c->taken = true;  // forgotten by updateCopies, not deleted
+    g_adoptedId = c->id;  // a list on its way may still name it: not made twice
+    g_adoptedAt = nowMs();
+    return car;
 }
 
 // The copy's pose at render time, from the host's lists.
@@ -2834,7 +3092,7 @@ void guestWorld(Ped me, const View& v) {
             // People and cars all go, parked ones within the host's parked range (it sends its own) but our own last car.
             // GET_ENTITY_POPULATION_TYPE is not GTA V's here (4, 5, 6 and 8 seen on 14/12/2026): the mission flag decides.
             if (ENTITY::IS_ENTITY_A_VEHICLE(e)) {
-                if (e == PLAYER::GET_PLAYERS_LAST_VEHICLE()) continue;  // the car we came in, or took from the host
+                if (e == PLAYER::GET_PLAYERS_LAST_VEHICLE() || e == g_myCar) continue;  // the car we came in, or took from the host
             } else if (mine.valid() && PED::IS_PED_IN_ANY_VEHICLE(e, FALSE, FALSE, FALSE) && PED::GET_VEHICLE_PED_IS_USING(e, FALSE) == mine) {
                 continue;  // someone in our own car
             }
@@ -2937,7 +3195,8 @@ void worldReport(double t) {
     next = t + 10000;
     if (S.host) {
         if (g_dListed || g_dLooksSent)
-            logf("world: %d listed for the partner (%d parked), %d looks sent, %d copies of theirs", g_dListed, g_dParked, g_dLooksSent, (int)g_copies.size());
+            logf("world: %d listed for the partner (%d parked) of the %d people and %d vehicles the game names around us, %d looks sent, %d copies of theirs",
+                 g_dListed, g_dParked, g_dPeds, g_dVehicles, g_dLooksSent, (int)g_copies.size());
         g_dListed = 0;
     } else if (g_worldOn) {
         int waiting = 0, cars = 0;
@@ -2945,9 +3204,10 @@ void worldReport(double t) {
             if (!c.e.valid()) ++waiting;
             if (c.kind == WORLD_VEHICLE) ++cars;
         }
-        logf("world: %d copies (%d vehicles, %d not made yet), +%d made, -%d dropped, %d refused by the game, %d of ours removed, %d looks put on",
-             (int)g_copies.size(), cars, waiting, g_dMade, g_dDropped, g_dRefused, g_dRemoved, g_dLooks);
+        logf("world: %d copies (%d vehicles, %d not made yet), +%d made, -%d dropped, %d refused by the game, %d of ours removed, %d looks put on, %.1f m off on average and %.1f at most",
+             (int)g_copies.size(), cars, waiting, g_dMade, g_dDropped, g_dRefused, g_dRemoved, g_dLooks, g_gapN ? g_gapSum / g_gapN : 0.0, g_gapMax);
     }
+    g_gapSum = 0; g_gapMax = 0; g_gapN = 0;
     g_dMade = g_dDropped = g_dRefused = g_dRemoved = g_dLooks = g_dLooksSent = 0;
 }
 
@@ -2961,6 +3221,7 @@ void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const st
     for (size_t i = 0; i < in.size(); ++i) {
         const WorldEntity& r = in[i];
         if (std::find(g_takenIds.begin(), g_takenIds.end(), r.id) != g_takenIds.end()) continue;  // ours now (the host's ids are never reused)
+        if (r.id == g_adoptedId && t - g_adoptedAt < 3000) continue;  // just become the partner's own car (adoptCopy)
         Copy* c = copyOf(r.id);
         if (c && c->model != r.model) { dropCopy(*c); c->model = r.model; c->snaps.clear(); c->dead = c->walking = c->seated = false; c->armed = 0; }
         if (!c) {
@@ -3019,6 +3280,13 @@ void updateCopies(Ped me, double t, const std::vector<WorldEntity>& in, const st
             c.downAt = 0;
         }
         if (c.downAt == 0) showCopy(c, s, me, t);
+        if (c.fadeFrom < 0 && !c.dead && !c.seated && !c.taken && c.e.valid()) {  // settled: how far from where it should be
+            Vector3 at = ENTITY::GET_ENTITY_COORDS(c.e, FALSE);
+            float gap = std::sqrt((at.x - s.x) * (at.x - s.x) + (at.y - s.y) * (at.y - s.y));
+            g_gapSum += gap;
+            g_gapMax = std::fmax(g_gapMax, gap);
+            ++g_gapN;
+        }
         copyHits(c, me, t);
     }
 }
@@ -3060,7 +3328,16 @@ void takeHits(Ped me) {
     if (hits.empty() || PED::IS_PED_DEAD_OR_DYING(me, TRUE)) return;
     int h = ENTITY::GET_ENTITY_HEALTH(me), lost = 0;
     for (const HitPacket& hp : hits) {
-        if (hp.target == HIT_YOUR_CAR) {
+        if (hp.target == HIT_YOUR_CAR && hp.reserved == HIT_TAKEN) {
+            // The partner drives off in their copy of our parked car: theirs now. Ours becomes the copy of it, driven
+            // by their poses (it neither vanishes nor comes back).
+            if (g_myCar.valid() && ENTITY::DOES_ENTITY_EXIST(g_myCar) && !inCar(me, g_myCar)) {
+                if (g_car.valid() && g_car != g_myCar) removeCar();
+                if (!g_car.valid()) ownCar(g_myCar, modelOf(g_myCar));
+                logf("the partner took our parked car");
+            }
+            g_myCar = Vehicle{};
+        } else if (hp.target == HIT_YOUR_CAR) {
             if (PED::IS_PED_IN_ANY_VEHICLE(me, FALSE, FALSE, FALSE)) damageVehicle(PED::GET_VEHICLE_PED_IS_USING(me, FALSE), (int)hp.amount, g_body);
         } else {
             lost += (int)hp.amount;
@@ -3210,9 +3487,32 @@ void scriptMain() {
                 if (car.valid())
                     for (int st = -1; st < 8; ++st)
                         if (VEHICLE::GET_PED_IN_VEHICLE_SEAT(car, st) == me) { seat = st; break; }
+                if (car.valid() && car == g_car && seat == -1 && !g_seated && g_boardAt == 0) {
+                    // At the wheel of the partner's parked car: ours from now, as when a guest takes one of the host's.
+                    // Their game hands its real one over to our poses (takeHits).
+                    HitPacket hp{};
+                    hp.target = HIT_YOUR_CAR;
+                    hp.reserved = HIT_TAKEN;
+                    for (int k = 0; k < 3; ++k) send(&hp, sizeof(hp), PACKET_HIT);  // shortcut: sent three times, not acknowledged
+                    ENTITY::SET_ENTITY_INVINCIBLE(g_car, FALSE);
+                    VEHICLE::SET_VEHICLE_CAN_BE_VISIBLY_DAMAGED(g_car, TRUE);
+                    VEHICLE::SET_VEHICLE_TYRES_CAN_BURST(g_car, TRUE);
+                    g_car = Vehicle{};
+                    g_carModel = g_carWanted = 0;
+                    logf("we took the partner's parked car");
+                }
                 if (car.valid() && car == g_car) {  // riding in the partner's car: their game seats our body in the real one
                     ps.flags = POSE_IN_YOUR_CAR | (uint8_t)(((seat + 2) & 15) << POSE_SEAT_SHIFT);
                     car = Vehicle{};
+                } else if (!car.valid()) {
+                    // What the body must be seen doing, from the moment it starts (MOTION_*, since 0.5.6).
+                    int to = PED::IS_PED_GETTING_INTO_A_VEHICLE(me) ? PED::GET_SEAT_PED_IS_TRYING_TO_ENTER(me) : -9;
+                    if (to >= -1 && to <= 12) {
+                        ps.motion |= MOTION_ENTERING;
+                        ps.flags |= (uint8_t)(((to + 2) & 15) << POSE_SEAT_SHIFT);
+                        Vehicle target = PED::GET_VEHICLE_PED_IS_ENTERING(me, FALSE);
+                        if (g_car.valid() && target == g_car) ps.motion |= MOTION_YOUR_CAR;
+                    } else if (PED::IS_PED_RAGDOLL(me)) ps.motion |= MOTION_RAGDOLL;
                 }
                 if (car.valid()) {  // the vehicle's pose: the partner's copy of it carries the body
                     // shortcut: a passenger of a third car (a taxi) sends it as its own, so the partner sees a copy of it
@@ -3223,6 +3523,7 @@ void scriptMain() {
                     ps.pitch = r.x; ps.roll = r.y;
                     ps.vehicle = modelOf(car);
                     ps.flags = POSE_IN_VEHICLE;
+                    g_myCar = car;  // the partner has a copy of this one from now, and keeps it where we leave it
                     if (ENTITY::IS_ENTITY_DEAD(car)) ps.flags |= POSE_WRECKED;
                 }
                 if (PED::IS_PED_DEAD_OR_DYING(me, TRUE)) ps.flags |= POSE_DEAD;
@@ -3237,6 +3538,10 @@ void scriptMain() {
             }
         }
         View v = partnerView();
+        // Nobody has a copy of our car (no partner, or they let go of it 250 m from us, as follow() does): for them
+        // it is a parked car as any other again.
+        if (g_myCar.valid() && (!v.present || !ENTITY::DOES_ENTITY_EXIST(g_myCar) || dist2(ENTITY::GET_ENTITY_COORDS(g_myCar, FALSE), p.x, p.y) > 250.f * 250.f))
+            g_myCar = Vehicle{};
         g_lastFrame = t;
         pumpOutbox(t);
         duelTick(me, v, t);
