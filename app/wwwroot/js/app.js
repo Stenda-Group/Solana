@@ -392,37 +392,37 @@ function accountPage() {
 
 function fgCard() {
   const p = S.port, off = !p.canFg || S.running || !!S.task;
-  const one = (id, name, text, note) => `<button class="${p.fgBackend === id ? 'on' : ''}" data-act="fg" data-v="${id}" ${off ? 'disabled' : ''}><b>${name}</b><span>${text}</span>${note}</button>`;
+  const one = (id, name) => `<button class="${p.fgBackend === id ? 'on' : ''}" data-act="fg" data-v="${id}" ${off ? 'disabled' : ''}>${name}</button>`;
   return `<div class="card"><h3>${t('fg.title')}</h3>
-    <div class="choice">
-      ${one('ngx', 'NGX', t('fg.ngx'), '')}
-      ${one('streamline', 'Streamline', t('fg.sl'), `<span class="tag ${p.streamline ? 'ok' : 'cyan'}" style="justify-self:start;margin-top:4px">${p.streamline ? ICON.check + t('fg.ready') : ICON.down + t('fg.get')}</span>`)}
-    </div>${p.canFg ? '' : `<p class="muted small" style="margin:10px 0 0">${t('fg.nodata')}</p>`}
+    <div class="fgpick"><div class="seg">${one('ngx', 'NGX')}${one('streamline', 'Streamline')}</div>
+      <span class="tag ${p.streamline ? 'ok' : 'cyan'}">${p.streamline ? ICON.check + t('fg.ready') : ICON.down + t('fg.get')}</span></div>
+    <div class="muted small">${t(p.fgBackend === 'streamline' ? 'fg.sl' : 'fg.ngx')}${p.canFg ? '' : ' ' + t('fg.nodata')}</div>
     ${extrasHtml(p, S.running || !!S.task)}</div>`;
 }
 
-// Optional files no port ships, fetched from their publisher on request and removable: one framed row each.
+// Optional files no port ships, fetched from their publisher on request and removable: one short row each.
 // state: 'on' (files present), 'off' (to download), 'builtin' (the port needs no file), '' (this port does not read it).
+// Once installed a row keeps only what is used (its switch, or where it is turned on): the description moves to the name's tooltip.
 function extrasHtml(p, off) {
-  const row = ({ id, name, version = '', state, size, hint, toggle, note }) => `<div class="addon ${state === 'on' ? 'has' : ''}">
-    <div class="addon-head"><b>${name}</b>${version && (state === 'on' || state === 'off') ? `<span class="muted small">${version}</span>` : ''}
-      ${state === 'on' ? `<span class="tag ok">${ICON.check}${t('ex.on')}</span>` : state === 'off' ? `<span class="tag">${t('ex.off')}</span>` : state === 'builtin' ? `<span class="tag cyan">${t('ex.builtin')}</span>` : ''}
+  const row = ({ id, name, version = '', state, size, hint, keep = '', toggle, note }) => `<div class="addon">
+    <div class="addon-head"><b title="${hint}">${name}</b>${version && (state === 'on' || state === 'off') ? `<span class="muted small">${version}</span>` : ''}
+      ${state === 'on' ? `<span class="have" title="${t('ex.on')}" aria-label="${t('ex.on')}">${ICON.check}</span>` : state === 'builtin' ? `<span class="tag cyan">${t('ex.builtin')}</span>` : ''}
       <span class="grow"></span>
       ${state === 'on' ? `<button class="btn small icon ghost" data-act="extraRemove" data-id="${id}" data-name="${name}" title="${t('ex.rm', name)}" aria-label="${t('ex.rm', name)}" ${off ? 'disabled' : ''}>${ICON.trash}</button>`
         : state === 'off' ? `<button class="btn small" data-act="extra" data-id="${id}" ${off ? 'disabled' : ''}>${ICON.down}${t('ex.get')}${size ? ' · ' + fmtSize(size) : ''}</button>` : ''}</div>
-    <div class="muted small">${hint}</div>
-    ${toggle ? `<div class="addon-foot"><span>${toggle.label}</span>${sw(toggle.on, toggle.act, `aria-label="${toggle.label}"`, off || toggle.off)}</div>` : note ? `<div class="addon-foot muted">${note}</div>` : ''}</div>`;
-  const files = (x, more = {}) => ({ state: x.file ? 'on' : 'off', size: x.size, ...more });
+    ${state !== 'on' ? `<div class="muted small">${hint}</div>` : keep ? `<div class="muted small">${keep}</div>` : ''}
+    ${toggle && (state !== 'off' || !toggle.off) ? `<div class="addon-line"><span>${toggle.label}</span>${sw(toggle.on, toggle.act, `aria-label="${toggle.label}"`, off || toggle.off)}</div>` : state === 'on' && note ? `<div class="muted small">${note}</div>` : ''}</div>`;
+  const files = x => ({ state: x.file ? 'on' : 'off', size: x.size });
   // LarpCity turns its own unlocker on with or without the file; VODKA is given the file's path.
   const canSwitch = p.script ? p.canFg : p.mfg.file;
   const mfgNote = p.mfg.builtIn ? t('mfg.builtin') : p.script && S.gpu.rtx ? t('mfg.opti') : '';
   return `<div class="extras"><div class="extras-title">${t('extras.title')}</div>
-    ${row({ id: 'mfg', name: 'MFG Unlocker', version: '1.7.3', ...files(p.mfg), ...(p.mfg.builtIn && !p.mfg.file ? { state: 'builtin' } : {}), hint: t('mfg.hint') + (mfgNote ? ' ' + mfgNote : ''),
+    ${row({ id: 'mfg', name: 'MFG Unlocker', version: '1.7.3', ...files(p.mfg), ...(p.mfg.builtIn && !p.mfg.file ? { state: 'builtin' } : {}), hint: t('mfg.hint') + (mfgNote ? ' ' + mfgNote : ''), keep: mfgNote,
       toggle: { label: t('ex.launch'), on: p.mfg.on, act: 'mfg', off: !canSwitch } })}
     ${p.xess.reads ? row({ id: 'xess', name: 'Intel XeSS', version: '3.0.2', ...files(p.xess), hint: t('xess.hint'), toggle: { label: t('xess.fg'), on: p.xess.fg, act: 'xessFg', off: !p.xess.file } })
       : row({ id: 'xess', name: 'Intel XeSS', state: '', hint: t('xess.no', esc(p.kind)) })}
-    ${p.nr.reads ? row({ id: 'nr', name: 'DLSS 5 Neural Rendering', version: '310.9.16', ...files(p.nr), hint: t('nr.hint') + (p.nr.compat ? ' ' + t('nr.compat') : ''), note: t('ex.ingame') }) : ''}
-    ${p.frameWarp.reads ? row({ id: 'framewarp', name: 'NVIDIA Reflex 2 Frame Warp', ...files(p.frameWarp), hint: t('fw.hint'), note: t('ex.ingame') }) : ''}
+    ${p.nr.reads ? row({ id: 'nr', name: 'DLSS 5 Neural Rendering', ...files(p.nr), hint: t('nr.hint') + (p.nr.compat ? ' ' + t('nr.compat') : ''), keep: p.nr.compat ? t('nr.compat') : '', note: t('ex.ingame') }) : ''}
+    ${p.frameWarp.reads ? row({ id: 'framewarp', name: 'Reflex 2 Frame Warp', ...files(p.frameWarp), hint: t('fw.hint'), note: t('ex.ingame') }) : ''}
   </div>`;
 }
 
@@ -477,10 +477,11 @@ function graphicsPage() {
   if (!S.port) return subnav() + `<div class="note">${t('err.no_port')}</div>`;
   if (!cfg) return subnav() + `<div class="note">…</div>`;
   const bar = pending.size ? `<div class="applybar"><b class="grow">${t('set.changes', pending.size)}</b>${S.running ? `<span class="why">${t('set.running')}</span>` : ''}<button class="btn" data-act="cancelSettings">${t('set.cancel')}</button><button class="btn primary" data-act="applySettings" ${S.running ? 'disabled' : ''}>${ICON.check}${t('set.apply')}</button></div>` : '';
-  return `${subnav()}${S.port.can.tune ? `<div class="two">${fgCard()}${gpuCard(true)}</div>` : ''}
-    <div class="toolbar" style="margin-top:18px"><input class="field grow" id="search" placeholder="${t('set.search')}" value="${esc(filter)}"><button class="btn" data-act="reloadSettings">${ICON.refresh}${t('set.reload')}</button><button class="btn" data-act="open" data-what="data">${ICON.folder}${t('set.file')}</button></div>
+  // The options themselves come first, on the left; the card and its optional files stay in view beside them.
+  const main = `<div class="toolbar"><input class="field grow" id="search" placeholder="${t('set.search')}" value="${esc(filter)}"><button class="btn" data-act="reloadSettings">${ICON.refresh}${t('set.reload')}</button><button class="btn" data-act="open" data-what="data">${ICON.folder}${t('set.file')}</button></div>
     <div class="muted small">${t('set.english')}</div>${S.port.script ? '' : `<h2>${t('sec.launch')}</h2><div class="card group"><div class="set"><div class="t">${t('o.resolution')}<span class="key mono">LARP_RESOLUTION</span></div><select class="field" data-pref="resolution">${['default', ...S.port.outputSizes].map(v => `<option ${v === S.port.outputSize ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="set"><div><div class="t">${t('o.stream_budget')}<span class="key mono">--stream-budget</span></div><div class="n">default, 2000, 3000…</div></div><input class="field" data-pref="streamBudget" value="${esc(S.port.streamBudget)}"></div></div>`}
-    <div id="setlist">${cfg.options.length ? settingRows() : `<div class="note" style="margin-top:14px">${t(S.port.ownLauncher ? 'home.ownLauncher' : 'set.none', esc(S.port.kind))}</div>`}</div>${bar}`;
+    <div id="setlist">${cfg.options.length ? settingRows() : `<div class="note" style="margin-top:14px">${t(S.port.ownLauncher ? 'home.ownLauncher' : 'set.none', esc(S.port.kind))}</div>`}</div>`;
+  return subnav() + (S.port.can.tune ? `<div class="gfx ${bar ? 'saving' : ''}"><div>${main}</div><aside>${fgCard()}${gpuCard(true)}</aside></div>` : main) + bar;
 }
 
 function logPage() {
