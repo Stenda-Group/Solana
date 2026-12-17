@@ -62,6 +62,7 @@ sealed partial class Bridge
             case "xessFg": SetXessFg(m["on"]?.GetValue<bool>() ?? false); lock (_lock) return State();
             case "ultrawide": SetUltrawide(m["on"]?.GetValue<bool>() ?? false); lock (_lock) return State();
             case "extra": InstallExtra(m["id"]?.GetValue<string>() ?? ""); lock (_lock) return State();
+            case "extraRemove": RemoveExtra(m["id"]?.GetValue<string>() ?? ""); lock (_lock) return State();
             case "saves": return SavesState();
         }
 
@@ -493,7 +494,8 @@ sealed partial class Bridge
             Job("runtimes", "Reflex 2 Frame Warp", _ => Catalog.GetRuntimes(port, Catalog.FrameWarpComponent, Log));
             return;
         }
-        var extra = id == "mfg" ? Catalog.Mfg : id == "xess" && Catalog.ReadsXess(port) ? Catalog.Xess : throw new AppError("invalid_value", id);
+        var extra = id == "mfg" ? Catalog.Mfg : id == "xess" && Catalog.ReadsXess(port) ? Catalog.Xess
+            : id == "nr" && Catalog.ReadsNr(port, _gpu) ? Catalog.NrFor(_gpu) : throw new AppError("invalid_value", id);
         if (Ports.GameRunning()) throw new AppError("game_running");
         // An external unlocker hooks Streamline: without NVIDIA's files the ports do not even load it.
         bool streamline = id == "mfg" && !Catalog.StreamlineInstalled(port);
@@ -502,6 +504,27 @@ sealed partial class Bridge
             if (streamline) Catalog.InstallStreamline(port, progress, Log);
             Catalog.InstallExtra(port, extra, progress, Log);
         });
+    }
+
+    // An option's files leave the port's folder; a switch that needed them goes off with them.
+    void RemoveExtra(string id)
+    {
+        var port = RequirePort();
+        if (Ports.GameRunning()) throw new AppError("game_running");
+        lock (_lock)
+        {
+            var prefs = _s.For(port.Folder);
+            switch (id)
+            {
+                case "mfg": Catalog.RemoveExtra(port, Catalog.Mfg); if (!port.Script) prefs.MfgUnlocker = false; break;
+                case "xess": Catalog.RemoveExtra(port, Catalog.Xess); prefs.XessFg = false; break;
+                case "framewarp": File.Delete(Catalog.FrameWarpDll(port)); break;
+                case "nr": Catalog.RemoveExtra(port, Catalog.Nr); Catalog.RemoveExtra(port, Catalog.NrCompat); break;
+                default: throw new AppError("invalid_value", id);
+            }
+            _s.Save();
+        }
+        Log($"removed: {id}");
     }
 
     // ---------------------------------------------------------------- play
@@ -939,8 +962,10 @@ sealed partial class Bridge
                 updatable = Updatable(port), canRuntimes = Catalog.RuntimesMissing(port),
                 fgBackend = fg, canFg, streamline = Catalog.StreamlineInstalled(port),
                 // builtIn: LarpCity unlocks RTX 40/50 itself, with no file.
-                mfg = new { on = mfgOn, file = Catalog.ExtraInstalled(port, Catalog.Mfg), builtIn = port.Script && _gpu.Series is 40 or 50 },
-                xess = new { reads = Catalog.ReadsXess(port), file = Catalog.ExtraInstalled(port, Catalog.Xess), fg = prefs.XessFg && Catalog.ExtraInstalled(port, Catalog.Xess) },
+                mfg = new { on = mfgOn, file = Catalog.ExtraInstalled(port, Catalog.Mfg), builtIn = port.Script && _gpu.Series is 40 or 50, size = Catalog.Mfg.Size },
+                xess = new { reads = Catalog.ReadsXess(port), file = Catalog.ExtraInstalled(port, Catalog.Xess), fg = prefs.XessFg && Catalog.ExtraInstalled(port, Catalog.Xess), size = Catalog.Xess.Size },
+                // compat: the unsigned openNR build, the one a card before the RTX 50 is given.
+                nr = new { reads = Catalog.ReadsNr(port, _gpu), file = Catalog.ExtraInstalled(port, Catalog.NrFor(_gpu)), size = Catalog.Nr.Size, compat = Catalog.NrFor(_gpu) == Catalog.NrCompat },
                 frameWarp = new { reads = Catalog.ReadsFrameWarp(port, _gpu), file = Catalog.FrameWarpInstalled(port) },
                 resolution = GameConfig.GetValue(settings, "resolution") ?? "", upscaler = GameConfig.GetValue(settings, "upscaler") ?? "",
                 frameGeneration = GameConfig.GetValue(settings, "frame_generation") ?? "",

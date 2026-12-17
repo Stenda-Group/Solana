@@ -368,6 +368,36 @@ static class Catalog
             ("LICENSE.txt", "LICENSE.txt", "784BE42C39A4A4D03CF85D88E15E59D75828FCA773CE45B8DBFFFBD7EAF208DF"),
         });
 
+    // DLSS 5 Neural Rendering (VODKA 0.7.3 and later): the model no port ships. Archive, files and SHA-256 are the
+    // ones VODKA's own launcher pins behind "Get Runtimes". RTX 50: NVIDIA's signed model, in dlss\. RTX 20/30/40:
+    // the unsigned openNR build, in dlss-nr-compat\ (VODKA checks its SHA-256 again before loading it).
+    // shortcut: the whole 711 MB archive is downloaded for one file, as VODKA does; a ranged read would skip its SHA-256.
+    const string NrUrl = "https://github.com/ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11/dlss-unlocked-standalone-NR-v0.10.11.zip";
+    const string NrSha = "CCDAEED76F8A1CF4247909B11635B79AA23A727012A7BAF867C8B4796F7488E4";
+    public static readonly Extra Nr = new("nr", "DLSS 5 Neural Rendering 310.9.16", "dlss", NrUrl, NrSha, 745_405_590,
+        new[] { ("nvngx_dlssnr.dll", "*dlssnr.dll", "2BC19BC09A7B89DD44F73E2AC0108FCC586E2154BDD0830F242F4F040E28789F") });
+    // "*": the archive holds three files of that name (the signed one under OptiScaler/streamline); the SHA-256
+    // VODKA pins says which is which, so no place in the archive is trusted.
+    public static readonly Extra NrCompat = new("nr", "DLSS 5 Neural Rendering 310.9.16 (openNR)", "dlss-nr-compat", NrUrl, NrSha, 745_405_590,
+        new[] { ("nvngx_dlssnr.dll", "*dlssnr.dll", "CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED") });
+    public static Extra NrFor(Gpu gpu) => gpu.Series >= 50 ? Nr : NrCompat;
+
+    // Offered where it can work: a GeForce RTX, and a VODKA whose program names the file it would load.
+    public static bool ReadsNr(PortInfo port, Gpu gpu) =>
+        port.Def.Vodka && gpu.Rtx && Mentions(port.Core, gpu.Series >= 50 ? "nvngx_dlssnr.dll" : "dlss-nr-compat");
+
+    static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> Mentioned = new();
+    static bool Mentions(string program, string name)
+    {
+        try
+        {
+            var info = new FileInfo(program);
+            return Mentioned.GetOrAdd($"{program}|{info.Length}|{info.LastWriteTimeUtc.Ticks}|{name}",
+                _ => File.ReadAllBytes(program).AsSpan().IndexOf(System.Text.Encoding.ASCII.GetBytes(name)) >= 0);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
+
     // Where the ports look: mfg\ and xess\ beside their program (LarpCity: bin\mfg, VODKA: mfg and xess).
     public static string ExtraDir(PortInfo port, Extra extra) => Path.Combine(Path.GetDirectoryName(port.Core)!, extra.Folder);
 
@@ -382,15 +412,9 @@ static class Catalog
         string zip = Path.Combine(Path.GetTempPath(), $"solana-{Guid.NewGuid():N}.zip"), stage = zip + ".d";
         try
         {
-            Download(extra.Url, extra.ZipSha, extra.Size, zip, progress);
-            Directory.CreateDirectory(stage);
-            using (var archive = ZipFile.OpenRead(zip))
-                foreach (var (name, source, sha) in extra.Files)
-                {
-                    var entry = archive.GetEntry(source) ?? throw new AppError("archive", name);
-                    entry.ExtractToFile(Path.Combine(stage, name));
-                    if (!Files.Hash(Path.Combine(stage, name)).Equals(sha, StringComparison.OrdinalIgnoreCase)) throw new AppError("archive", name);
-                }
+            // The time allowed follows the size: half an hour, or what a 1 Mbit/s line needs.
+            Download(extra.Url, extra.ZipSha, extra.Size, zip, progress, minutes: (int)Math.Max(30, extra.Size / (8L << 20)));
+            Unpack(zip, extra, stage);
             string dir = ExtraDir(port, extra);
             Directory.CreateDirectory(dir);
             foreach (var (name, _, _) in extra.Files) File.Copy(Path.Combine(stage, name), Path.Combine(dir, name), overwrite: true);
@@ -401,6 +425,35 @@ static class Catalog
             File.Delete(zip);
             if (Directory.Exists(stage)) Directory.Delete(stage, recursive: true);
         }
+    }
+
+    // Each file of an extra out of its archive, kept only with the SHA-256 pinned for it.
+    internal static void Unpack(string zip, Extra extra, string stage)
+    {
+        Directory.CreateDirectory(stage);
+        using var archive = ZipFile.OpenRead(zip);
+        foreach (var (name, source, sha) in extra.Files)
+        {
+            // "*suffix": any entry that ends so; the SHA-256 says which one it is.
+            var entries = archive.Entries.Where(e => source.StartsWith('*') ? e.FullName.EndsWith(source[1..], StringComparison.OrdinalIgnoreCase) : e.FullName == source);
+            string staged = Path.Combine(stage, name);
+            bool found = false;
+            foreach (var entry in entries)
+            {
+                entry.ExtractToFile(staged, overwrite: true);
+                if (found = Files.Hash(staged).Equals(sha, StringComparison.OrdinalIgnoreCase)) break;
+            }
+            if (!found) throw new AppError("archive", name);
+        }
+    }
+
+    // Takes an extra's own files out, and its folder with them when nothing else is left in it.
+    public static void RemoveExtra(PortInfo port, Extra extra)
+    {
+        string dir = ExtraDir(port, extra);
+        if (!Directory.Exists(dir)) return;
+        foreach (var (name, _, _) in extra.Files) File.Delete(Path.Combine(dir, name));
+        if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
     }
 
     // ---------------------------------------------------------------- VI-Ultrawide (menus and HUD on a screen that is not 16:9)

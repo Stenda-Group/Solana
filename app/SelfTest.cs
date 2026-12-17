@@ -741,6 +741,41 @@ static class SelfTest
         File.WriteAllText(Path.Combine(spaced, @"dlss\nvngx_latewarp.dll"), "x");
         Check("Frame Warp is asked of VODKA's script by its component, and found in dlss",
             File.ReadAllText(Path.Combine(spaced, @"scripts\got.txt")).Trim() == "DLSSLATEWARP" && absent && Catalog.FrameWarpInstalled(vodka));
+
+        // DLSS 5 Neural Rendering: offered when the program names the file it loads; the RTX 50 takes NVIDIA's signed
+        // model in dlss, an older RTX the openNR build in dlss-nr-compat.
+        Gpu rtx50 = Catalog.Describe("NVIDIA GeForce RTX 5070 Ti", 16384);
+        bool unnamed = Catalog.ReadsNr(vodka, rtx50);
+        File.WriteAllText(vodka.Core, "program nvngx_dlssnr.dll");
+        bool signedOnly = Catalog.ReadsNr(vodka, rtx50) && !Catalog.ReadsNr(vodka, rtx);
+        File.WriteAllText(vodka.Core, "program nvngx_dlssnr.dll dlss-nr-compat more");
+        Check("DLSS 5 is offered to a VODKA that names its file, on an RTX: the signed model for RTX 50, openNR before",
+            !unnamed && signedOnly && Catalog.ReadsNr(vodka, rtx) && !Catalog.ReadsNr(vodka, radeon) && !Catalog.ReadsNr(vodka with { Kind = "LarpCity" }, rtx50)
+            && Catalog.NrFor(rtx50) == Catalog.Nr && Catalog.NrFor(rtx) == Catalog.NrCompat
+            && Catalog.ExtraDir(vodka, Catalog.Nr).EndsWith(@"\dlss") && Catalog.ExtraDir(vodka, Catalog.NrCompat).EndsWith(@"\dlss-nr-compat"));
+
+        // A file named by its SHA-256 alone is the entry that has it; an option's files leave, the folder too once empty.
+        string nrZip = Path.Combine(spaced, "nr.zip"), nrStage = Path.Combine(spaced, "nr-stage");
+        using (var made = ZipFile.Open(nrZip, ZipArchiveMode.Create))
+            foreach (var (entry, text) in new[] { ("a/other_dlssnr.dll", "signed"), ("x_dlssnr.dll", "open"), ("y/readme.txt", "open") })
+            { using var w = new StreamWriter(made.CreateEntry(entry).Open()); w.Write(text); }
+        string Sha(string text) => Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(text)));
+        var picked = new Catalog.Extra("t", "t", "picked", "", "", 0, new[] { ("model.dll", "*dlssnr.dll", Sha("open")), ("exact.dll", "a/other_dlssnr.dll", Sha("signed")) });
+        Catalog.Unpack(nrZip, picked, nrStage);
+        Check("an extra's file is taken by its SHA-256 among the entries of that name, and refused when none has it",
+            File.ReadAllText(Path.Combine(nrStage, "model.dll")) == "open" && File.ReadAllText(Path.Combine(nrStage, "exact.dll")) == "signed"
+            && Code(() => Catalog.Unpack(nrZip, picked with { Files = new[] { ("model.dll", "*dlssnr.dll", Sha("absent")) } }, nrStage)) == "archive"
+            && Code(() => Catalog.Unpack(nrZip, picked with { Files = new[] { ("model.dll", "y/readme.txt", Sha("signed")) } }, nrStage)) == "archive");
+        string pickedDir = Catalog.ExtraDir(vodka, picked);
+        Directory.CreateDirectory(pickedDir);
+        foreach (var f in picked.Files) File.WriteAllText(Path.Combine(pickedDir, f.Name), "x");
+        File.WriteAllText(Path.Combine(pickedDir, "mine.txt"), "x");
+        Catalog.RemoveExtra(vodka, picked);
+        bool kept = Directory.GetFiles(pickedDir).Select(Path.GetFileName).SequenceEqual(new[] { "mine.txt" });
+        File.Delete(Path.Combine(pickedDir, "mine.txt"));
+        File.WriteAllText(Path.Combine(pickedDir, "model.dll"), "x");
+        Catalog.RemoveExtra(vodka, picked);
+        Check("removing an extra takes its own files only, and its folder once nothing else is in it", kept && !Directory.Exists(pickedDir));
     }
 
     // On copies of one real save: read, put aside, import, give back.

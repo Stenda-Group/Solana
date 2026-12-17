@@ -401,22 +401,28 @@ function fgCard() {
     ${extrasHtml(p, S.running || !!S.task)}</div>`;
 }
 
-// MFG Unlocker and Intel XeSS: optional files no port ships, fetched from their publisher on request.
+// Optional files no port ships, fetched from their publisher on request and removable: one framed row each.
+// state: 'on' (files present), 'off' (to download), 'builtin' (the port needs no file), '' (this port does not read it).
 function extrasHtml(p, off) {
-  const get = (id, label) => `<button class="btn small" data-act="extra" data-id="${id}" ${off ? 'disabled' : ''}>${ICON.down}${label}</button>`;
-  const ready = label => `<span class="tag ok">${ICON.check}${label}</span>`;
+  const row = ({ id, name, version = '', state, size, hint, toggle, note }) => `<div class="addon ${state === 'on' ? 'has' : ''}">
+    <div class="addon-head"><b>${name}</b>${version && (state === 'on' || state === 'off') ? `<span class="muted small">${version}</span>` : ''}
+      ${state === 'on' ? `<span class="tag ok">${ICON.check}${t('ex.on')}</span>` : state === 'off' ? `<span class="tag">${t('ex.off')}</span>` : state === 'builtin' ? `<span class="tag cyan">${t('ex.builtin')}</span>` : ''}
+      <span class="grow"></span>
+      ${state === 'on' ? `<button class="btn small icon ghost" data-act="extraRemove" data-id="${id}" data-name="${name}" title="${t('ex.rm', name)}" aria-label="${t('ex.rm', name)}" ${off ? 'disabled' : ''}>${ICON.trash}</button>`
+        : state === 'off' ? `<button class="btn small" data-act="extra" data-id="${id}" ${off ? 'disabled' : ''}>${ICON.down}${t('ex.get')}${size ? ' · ' + fmtSize(size) : ''}</button>` : ''}</div>
+    <div class="muted small">${hint}</div>
+    ${toggle ? `<div class="addon-foot"><span>${toggle.label}</span>${sw(toggle.on, toggle.act, `aria-label="${toggle.label}"`, off || toggle.off)}</div>` : note ? `<div class="addon-foot muted">${note}</div>` : ''}</div>`;
+  const files = (x, more = {}) => ({ state: x.file ? 'on' : 'off', size: x.size, ...more });
   // LarpCity turns its own unlocker on with or without the file; VODKA is given the file's path.
   const canSwitch = p.script ? p.canFg : p.mfg.file;
   const mfgNote = p.mfg.builtIn ? t('mfg.builtin') : p.script && S.gpu.rtx ? t('mfg.opti') : '';
   return `<div class="extras"><div class="extras-title">${t('extras.title')}</div>
-    <div class="extra"><div class="grow"><b>MFG Unlocker</b><div class="muted small">${t('mfg.hint')}${mfgNote ? ' ' + mfgNote : ''}</div>
-      <div class="row" style="margin-top:6px">${p.mfg.file ? ready(t('mfg.ready')) : p.mfg.builtIn ? '' : get('mfg', t('mfg.get'))}</div></div>
-      ${sw(p.mfg.on, 'mfg', '', off || !canSwitch)}</div>
-    <div class="extra"><div class="grow"><b>Intel XeSS</b><div class="muted small">${p.xess.reads ? t('xess.hint') : t('xess.no', esc(p.kind))}</div>
-      ${p.xess.reads ? `<div class="row" style="margin-top:6px">${p.xess.file ? ready(t('xess.ready')) : get('xess', t('xess.get'))}</div>` : ''}</div>
-      ${p.xess.reads ? sw(p.xess.fg, 'xessFg', `title="${t('xess.fg')}" aria-label="${t('xess.fg')}"`, off || !p.xess.file) : ''}</div>
-    ${p.frameWarp.reads ? `<div class="extra"><div class="grow"><b>NVIDIA Reflex 2 Frame Warp</b><div class="muted small">${t('fw.hint')}</div>
-      <div class="row" style="margin-top:6px">${p.frameWarp.file ? ready(t('fw.ready')) : get('framewarp', t('fw.get'))}</div></div></div>` : ''}
+    ${row({ id: 'mfg', name: 'MFG Unlocker', version: '1.7.3', ...files(p.mfg), ...(p.mfg.builtIn && !p.mfg.file ? { state: 'builtin' } : {}), hint: t('mfg.hint') + (mfgNote ? ' ' + mfgNote : ''),
+      toggle: { label: t('ex.launch'), on: p.mfg.on, act: 'mfg', off: !canSwitch } })}
+    ${p.xess.reads ? row({ id: 'xess', name: 'Intel XeSS', version: '3.0.2', ...files(p.xess), hint: t('xess.hint'), toggle: { label: t('xess.fg'), on: p.xess.fg, act: 'xessFg', off: !p.xess.file } })
+      : row({ id: 'xess', name: 'Intel XeSS', state: '', hint: t('xess.no', esc(p.kind)) })}
+    ${p.nr.reads ? row({ id: 'nr', name: 'DLSS 5 Neural Rendering', version: '310.9.16', ...files(p.nr), hint: t('nr.hint') + (p.nr.compat ? ' ' + t('nr.compat') : ''), note: t('ex.ingame') }) : ''}
+    ${p.frameWarp.reads ? row({ id: 'framewarp', name: 'NVIDIA Reflex 2 Frame Warp', ...files(p.frameWarp), hint: t('fw.hint'), note: t('ex.ingame') }) : ''}
   </div>`;
 }
 
@@ -806,6 +812,7 @@ const ACTIONS = {
   mfg: () => act('mfg', { on: !S.port.mfg.on }),
   xessFg: () => act('xessFg', { on: !S.port.xess.fg }),
   extra: d => act('extra', { id: d.id }),
+  extraRemove: async d => { if (await ask({ title: t('ex.rmTitle', d.name), text: t('ex.rmText'), ok: t('lib.remove') })) act('extraRemove', { id: d.id }, t('ex.removed')); },
   scan: async () => { scanning = true; render(false); await act('scan'); scanning = false; render(false); },
   addFolder: () => act('addFolder', { title: t('lib.add') }).then(loadCatalog),
   select: d => act('select', { folder: d.folder }).then(checkQuietly),

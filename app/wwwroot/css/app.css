@@ -138,12 +138,18 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 .stat b { display: block; font: 700 16px var(--display); } .stat span { font-size: 11.5px; color: var(--mute); text-transform: uppercase; letter-spacing: .12em; }
 .side { display: grid; gap: 14px; }
 .choice { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
-.choice button { text-align: left; padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, .04); cursor: pointer; display: grid; gap: 3px; transition: border-color .2s, background .2s, transform .2s; }
+.choice button { text-align: left; padding: 12px; border-radius: 14px; border: 1px solid var(--line); background: rgba(255, 255, 255, .04); cursor: pointer; display: grid; gap: 3px; align-content: start; transition: border-color .2s, background .2s, transform .2s; }
 .choice button:hover:not(:disabled) { transform: translateY(-2px); border-color: rgba(255, 255, 255, .28); }
 .choice button.on { border-color: transparent; background: linear-gradient(#1b1130, #1b1130) padding-box, var(--sunset) border-box; border: 1.5px solid transparent; }
 .choice button b { font: 800 15px var(--display); } .choice button span { font-size: 12px; color: var(--mute); }
 .choice button:disabled { opacity: .5; cursor: default; }
-.extras { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 12px; }
+.extras { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.addon { display: grid; gap: 5px; padding: 10px 12px 11px; border-radius: 13px; border: 1px solid var(--line); background: rgba(255, 255, 255, .035); }
+.addon.has { border-color: rgba(88, 230, 160, .28); }
+.addon-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; min-height: 31px; }
+.addon-head b { font: 700 14.5px var(--display); }
+.addon-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 4px; padding-top: 8px; border-top: 1px dashed var(--line); font-size: 12.5px; font-weight: 600; }
+.addon-foot.muted { font-weight: 400; }
 .extras-title { font: 700 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--gold); }
 .extra { display: flex; gap: 12px; align-items: flex-start; }
 .gpu { display: flex; gap: 14px; align-items: center; }
