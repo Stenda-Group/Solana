@@ -149,7 +149,7 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 .fgpick { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin: 8px 0 6px; }
 .seg button:disabled { opacity: .5; cursor: default; }
 .gfx { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 20px; align-items: start; }
-.gfx aside { position: sticky; top: 0; display: grid; gap: 14px; max-height: calc(100vh - 92px); overflow-y: auto; scrollbar-width: thin; }
+.gfx aside { position: sticky; top: 0; display: grid; gap: 14px; max-height: calc(100vh - 92px); overflow-y: auto; }
 .gfx.saving aside { max-height: calc(100vh - 168px); }
 .gfx h2:first-of-type { margin-top: 16px; }
 .extras-title { font: 700 10.5px var(--display); letter-spacing: .16em; text-transform: uppercase; color: var(--gold); }
