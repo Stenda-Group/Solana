@@ -154,9 +154,104 @@ static class FasterMp
         Directory.CreateDirectory(DataDir);
         File.WriteAllText(Path.Combine(DataDir, "last-server.txt"), fingerprint == null ? target : target + " " + fingerprint, Encoding.ASCII);
         File.WriteAllText(Path.Combine(DataDir, "last-server-mode.txt"), "free", Encoding.ASCII);
-        string own = Path.Combine(DataDir, "name.txt");
+        KeepName(name);
+    }
+
+    public static void KeepName(string name)
+    {
+        string own = Path.Combine(Directory.CreateDirectory(DataDir).FullName, "name.txt");
         if (!File.Exists(own) && PlayerName(name) is { } given) File.WriteAllText(own, given, Encoding.ASCII);
     }
+
+    // A multiplayer game with no server chosen: the game opens on FasterMP's own browser (F8), not on the last server.
+    public static void ForgetLast()
+    {
+        foreach (var f in new[] { "last-server.txt", "last-server-mode.txt" }) File.Delete(Path.Combine(DataDir, f));
+    }
+
+    // A server of the public list, joined the way FasterMP offers launchers: one line in launch-join.txt, which the
+    // game reads at its start when SIXM_LAUNCH_JOIN=1 is set for that game only (Game.Start). Written whole, then renamed.
+    public static void WriteLaunchJoin(string join, string fingerprint, string mode)
+    {
+        if (!IsFingerprint(fingerprint) || mode is not ("free" or "story" or "any") || join.Length is 0 or > 300 || join.Any(c => c <= ' ' || c > '~'))
+            throw new AppError("bad_address");
+        string file = Path.Combine(Directory.CreateDirectory(DataDir).FullName, "launch-join.txt");
+        File.WriteAllText(file + ".new", $"{join} {fingerprint} {mode}", Encoding.ASCII);
+        File.Move(file + ".new", file, overwrite: true);
+    }
+
+    // ---------------------------------------------------------------- the public list (FasterMP's F8 browser)
+
+    public const string List = "https://sixm-servers.vercel.app";
+    public sealed record Listed(string Name, string Join, string Fingerprint, int Players, int Max, string[] Tags, string Mode);
+
+    // The servers a game can join from the list: an address and a fingerprint. The mode is the one its name ends with,
+    // as FasterMP reads it: " (free roam)", " (story mode)", otherwise any.
+    internal static List<Listed> ReadList(JsonElement root)
+    {
+        var found = new List<Listed>();
+        if (!root.TryGetProperty("servers", out var all) || all.ValueKind != JsonValueKind.Array) return found;
+        foreach (var s in all.EnumerateArray())
+        {
+            string Str(string k) => s.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() ?? "" : "";
+            int Num(string k) => s.TryGetProperty(k, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out int n) ? Math.Max(0, n) : 0;
+            string name = Str("name").Trim(), join = Str("join"), pin = Str("fingerprint").ToLowerInvariant();
+            if (!IsFingerprint(pin) || join.Length is 0 or > 300 || join.Any(c => c <= ' ' || c > '~')) continue;
+            int names = s.TryGetProperty("players", out var p) && p.ValueKind == JsonValueKind.Array ? p.GetArrayLength() : 0;
+            int max = Num("max_players");
+            var tags = s.TryGetProperty("tags", out var t) && t.ValueKind == JsonValueKind.Array
+                ? t.EnumerateArray().Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!.Trim()).Where(x => x.Length is > 0 and <= 40).Take(4).ToArray() : Array.Empty<string>();
+            string mode = name.EndsWith(" (free roam)", StringComparison.OrdinalIgnoreCase) ? "free" : name.EndsWith(" (story mode)", StringComparison.OrdinalIgnoreCase) ? "story" : "any";
+            found.Add(new Listed(name.Length > 0 ? name : join, join, pin, Math.Min(Math.Max(names, Num("player_count")), max > 0 ? max : int.MaxValue), max, tags, mode));
+        }
+        return found.OrderByDescending(l => l.Players).ThenBy(l => l.Name, StringComparer.OrdinalIgnoreCase).ToList();
+    }
+
+    public static List<Listed> PublicServers() =>
+        ReadList(JsonDocument.Parse(Catalog.Fetch(List + "/api/servers", 10, 4 * 1024 * 1024)).RootElement);
+
+    // ---------------------------------------------------------------- Solana Cheat, the host's menu
+
+    // Its files are Solana's own (app/fastermp/solana, embedded in the exe), written into the server's resources at
+    // each start in the host's language: FasterMP sends them to every player, and only the server's admins open it.
+    public static void WriteCheat(string serverDir, string language)
+    {
+        string lang = new[] { "fr", "en", "es", "it", "ru" }.Contains(language) ? language : "en";
+        string root = Path.Combine(serverDir, "resources", "solana");
+        if (Directory.Exists(root)) Directory.Delete(root, true);
+        var asm = typeof(FasterMp).Assembly;
+        foreach (var name in asm.GetManifestResourceNames())
+        {
+            string rel = name.Replace('\\', '/');
+            if (!rel.StartsWith("fastermp/solana/", StringComparison.Ordinal)) continue;
+            string target = Path.Combine(root, rel["fastermp/solana/".Length..].Replace('/', Path.DirectorySeparatorChar));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var reader = new StreamReader(asm.GetManifestResourceStream(name)!, Encoding.UTF8);
+            File.WriteAllText(target, reader.ReadToEnd().Replace("{{LANG}}", lang), new UTF8Encoding(false));
+        }
+    }
+
+    // FasterMP Online (its own game mode: one wallet a player, jobs, a car dealer) keeps the money the menu gives.
+    // Listed at the top of server.toml, before any table, as its README asks; a host's own "optional" stays.
+    public static void EnableOnline(string serverDir)
+    {
+        string file = Path.Combine(serverDir, "server.toml");
+        string text = File.Exists(file) ? File.ReadAllText(file) : "";
+        if (Regex.IsMatch(text, @"(?m)^[ \t]*optional[ \t]*=")) return;
+        File.WriteAllText(file, "optional = [\"online\"]\n" + text, new UTF8Encoding(false));
+    }
+
+    // The host's own FasterMP key, so that the server it starts counts the host among its admins: identity.key is
+    // an Ed25519 key in PKCS#8, its public half in the last 32 bytes. Null before the game has made one.
+    public static string? OwnKey()
+    {
+        try { return PublicKey(File.ReadAllBytes(Path.Combine(DataDir, "identity.key"))); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    internal static string? PublicKey(byte[] k) =>
+        k.Length == 83 && k[0] == 0x30 && k[9] == 0x2b && k[10] == 0x65 && k[11] == 0x70 && k[48] == 0x81 && k[49] == 0x21 && k[50] == 0
+            ? Convert.ToHexString(k, 51, 32).ToLowerInvariant() : null;
 
     // ---------------------------------------------------------------- the host's server
 
@@ -165,13 +260,15 @@ static class FasterMp
 
     public static bool Serving { get { lock (Gate) return _server is { HasExited: false }; } }
 
-    internal static string ServerArguments(string name) =>
-        // "friends": not on FasterMP's public list. Who sees the game is Solana's own setting (friends, public, private).
-        $"--who friends --name \"{new string(name.Where(c => !char.IsControl(c) && c != '"' && c != '\\').Take(40).ToArray())}\" --max-players {MaxPlayers} --bind 0.0.0.0:{Port}";
+    // "friends": not on FasterMP's public list; "everyone" (a public game): on it, in F8 and in Solana's Publiques tab.
+    // admin: the host's key (64 hex digits, as a fingerprint is).
+    internal static string ServerArguments(string name, bool everyone = false, string? admin = null) =>
+        $"--who {(everyone ? "everyone" : "friends")} --name \"{new string(name.Where(c => !char.IsControl(c) && c != '"' && c != '\\').Take(40).ToArray())}\" --max-players {MaxPlayers} --bind 0.0.0.0:{Port}"
+        + (IsFingerprint(admin) ? " --admin " + admin : "");
 
     // Starts the server and answers its fingerprint once its certificate is there (made at its first start, kept
     // for the next ones: the invite code stays the same).
-    public static string StartServer(string exe, string name, Action<string> log, int waitSeconds = 20)
+    public static string StartServer(string exe, string name, Action<string> log, int waitSeconds = 20, bool everyone = false, string language = "en")
     {
         lock (Gate)
         {
@@ -207,6 +304,11 @@ static class FasterMp
                     else init.WaitForExit();
                 }
             }
+            WriteCheat(dir, language);
+            EnableOnline(dir);
+            string? admin = OwnKey();
+            if (admin == null) log("server: no FasterMP key on this PC yet: the host is not an admin this time (Solana Cheat closed)");
+            info.Arguments = ServerArguments(name, everyone, admin);
             var p = Process.Start(info) ?? throw new AppError("fmp_server");
             p.OutputDataReceived += (_, e) => Line(e.Data);
             p.ErrorDataReceived += (_, e) => Line(e.Data);

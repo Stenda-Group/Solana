@@ -127,6 +127,8 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 .play:active:not(:disabled) { transform: scale(.98); }
 .play:disabled { cursor: default; filter: grayscale(.75) brightness(.7); animation: none; box-shadow: none; }
 .play:disabled::after { display: none; }
+.play.multi svg { fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.play.multi { background: linear-gradient(100deg, #3fe3ff, #8f6bff); box-shadow: 0 14px 40px rgba(110, 120, 255, .4), inset 0 1px 0 rgba(255, 255, 255, .5); animation: none; }
 .play.running { background: linear-gradient(100deg, #58e6a0, #3fe3ff); animation: none; filter: none; }
 @keyframes breathe { 50% { box-shadow: 0 16px 56px rgba(255, 46, 136, .72), inset 0 1px 0 rgba(255, 255, 255, .5); } }
 @keyframes sheen { 0%, 55% { left: -60%; } 100% { left: 130%; } }

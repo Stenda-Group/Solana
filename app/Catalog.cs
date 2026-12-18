@@ -305,7 +305,7 @@ static class Catalog
         }
     }
 
-    static byte[] Fetch(string url, int seconds, int most)
+    internal static byte[] Fetch(string url, int seconds, int most)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.Accept.ParseAdd(url.StartsWith("https://api.github.com/", StringComparison.Ordinal) ? "application/vnd.github+json" : "*/*");

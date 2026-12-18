@@ -135,6 +135,7 @@ sealed partial class Bridge
                     _hosting = false;
                     _session = false;
                     _fasterKey = "";
+                    _launchJoin = false;
                     Play();
                     return State();
                 case "config":
@@ -600,6 +601,12 @@ sealed partial class Bridge
         if (!Ports.GameDirValid(dir) && port.Def.Launch != "entry") throw new AppError("no_game", dir);
         RejoinSaves(port);
         if (coop) prefs = prefs.OnCoop();
+        if (_launchJoin)
+        {
+            if (!coop) prefs = prefs.On(prefs.Profile);
+            prefs.LaunchJoin = true;
+            _launchJoin = false;
+        }
         string profile = prefs.Profile;
         Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {(coop ? Game.CoopFolder : profile)}");
         var started = DateTime.UtcNow;

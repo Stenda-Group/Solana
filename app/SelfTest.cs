@@ -591,6 +591,24 @@ static class SelfTest
             FasterMp.WriteJoin("sixm-04hm-asw9-nf6y", null, "Someone Else");
             Check("fastermp: the game is told which server to join at start, checked by its fingerprint, and a name already chosen is kept",
                 byAddress && Data("last-server.txt") == "sixm-04hm-asw9-nf6y" && Data("name.txt") == "Azunis", Data("last-server.txt"));
+
+            FasterMp.ForgetLast();
+            bool forgot = Data("last-server.txt") == "" && Data("last-server-mode.txt") == "" && Data("name.txt") == "Azunis";
+            FasterMp.WriteLaunchJoin("play.example.test:30120", print, "free");
+            Check("fastermp: a public server is chosen in launch-join.txt, one line FasterMP checks; a game with no server forgets the last one",
+                forgot && Data("launch-join.txt") == $"play.example.test:30120 {print} free" && !File.Exists(Path.Combine(FasterMp.DataDir, "launch-join.txt.new"))
+                && Code(() => FasterMp.WriteLaunchJoin("a b:1", print, "free")) == "bad_address" && Code(() => FasterMp.WriteLaunchJoin("a:1", "ab", "free")) == "bad_address"
+                && Code(() => FasterMp.WriteLaunchJoin("a:1", print, "solo")) == "bad_address", Data("launch-join.txt"));
+
+            bool noKey = FasterMp.OwnKey() == null;
+            var k = new byte[] { 0x30, 0x51, 0x02, 0x01, 0x01, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22, 0x04, 0x20 }
+                .Concat(Enumerable.Repeat((byte)0x11, 32)).Concat(new byte[] { 0x81, 0x21, 0x00 }).Concat(Enumerable.Range(0, 32).Select(i => (byte)i)).ToArray();
+            File.WriteAllBytes(Path.Combine(FasterMp.DataDir, "identity.key"), k);
+            string want = string.Concat(Enumerable.Range(0, 32).Select(i => i.ToString("x2")));
+            Check("fastermp: the host's key is the public half of the game's identity file, and nothing else is taken for one",
+                noKey && FasterMp.OwnKey() == want && FasterMp.PublicKey(new byte[83]) == null && FasterMp.PublicKey(k[..82]) == null
+                && FasterMp.ServerArguments("Azunis", true, want) == $"--who everyone --name \"Azunis\" --max-players 8 --bind 0.0.0.0:30120 --admin {want}"
+                && FasterMp.ServerArguments("Azunis", false, "--who everyone") == "--who friends --name \"Azunis\" --max-players 8 --bind 0.0.0.0:30120", FasterMp.OwnKey() ?? "null");
         }
         finally { FasterMp.DataDir = former; }
 
@@ -606,6 +624,40 @@ static class SelfTest
         string key = FasterMp.StartServer(Path.Combine(system, "cmd.exe"), "Azunis", _ => { }, 5);
         bool serving = FasterMp.Serving;
         FasterMp.StopServer();
+        string res = Path.Combine(FasterMp.ServerDir, "resources", "solana"), toml = Path.Combine(FasterMp.ServerDir, "server.toml");
+        File.WriteAllText(toml, "# made by init\nwho = \"home\"\n[console]\ncars = \"all\"\n");
+        FasterMp.EnableOnline(FasterMp.ServerDir);
+        FasterMp.EnableOnline(FasterMp.ServerDir);
+        bool online = File.ReadAllText(toml) == "optional = [\"online\"]\n# made by init\nwho = \"home\"\n[console]\ncars = \"all\"\n";
+        File.WriteAllText(toml, "optional = []\n");
+        FasterMp.EnableOnline(FasterMp.ServerDir);
+        bool hostsOwn = File.ReadAllText(toml) == "optional = []\n";
+        FasterMp.WriteCheat(FasterMp.ServerDir, "fr");
+        string Res(string f) => File.Exists(Path.Combine(res, f)) ? File.ReadAllText(Path.Combine(res, f)) : "";
+        var listed = System.Text.RegularExpressions.Regex.Matches(Res("resource.toml"), "\"([^\"]+)\"").Select(m => m.Groups[1].Value).Where(v => v.EndsWith(".luau") || v.StartsWith("ui/")).ToList();
+        Check("fastermp: Solana Cheat is written into the server's resources in the host's language, every file it names there, and FasterMP Online is switched on once",
+            online && hostsOwn && listed.Count >= 7 && listed.All(v => Res(v).Length > 0) && Res("client.luau").Contains("local LANG = \"fr\"") && Res("ui/lang.js").Contains("\"fr\"")
+            && !Directory.EnumerateFiles(res, "*", SearchOption.AllDirectories).Any(p => File.ReadAllText(p).Contains("{{LANG}}")) && Res("ui/vehicles.js").Contains("Kerosene"),
+            string.Join(" ", listed.Where(v => Res(v).Length == 0)));
+        FasterMp.WriteCheat(FasterMp.ServerDir, "de");
+        Check("fastermp: a language Solana Cheat does not speak is English", Res("client.luau").Contains("local LANG = \"en\""));
+        File.Delete(toml);  // the real server's trial (SOLANA_TEST_FASTER_SERVER) starts in this folder: as a host's first time
+
+        var list = FasterMp.ReadList(Parse(JsonSerializer.Serialize(new
+        {
+            servers = new object[]
+            {
+                new { name = "Quiet (story mode)", join = "198.51.100.7:30121", fingerprint = print, players = Array.Empty<string>(), max_players = 32, tags = new[] { "story" } },
+                new { name = "Busy RP (Free Roam)", join = "rp.example.test:14684", fingerprint = print.ToUpperInvariant(), players = new[] { "a", "b" }, player_count = 58, max_players = 1000, tags = new[] { "eu", "" } },
+                new { name = "No pin", join = "203.0.113.9:30120", fingerprint = "abc", players = Array.Empty<string>(), max_players = 8, tags = Array.Empty<string>() },
+                new { name = "Odd address", join = "a b:1", fingerprint = print, players = Array.Empty<string>(), max_players = 8, tags = Array.Empty<string>() },
+                new { name = "Plain", join = "203.0.113.10:30120", fingerprint = print, players = new[] { "c" }, max_players = 2, tags = Array.Empty<string>() },
+            },
+        })));
+        Check("fastermp: the public list gives the servers a game can join, the busiest first, with the mode their name ends with",
+            list.Count == 3 && list[0].Name == "Busy RP (Free Roam)" && list[0].Players == 58 && list[0].Mode == "free" && list[0].Fingerprint == print && list[0].Tags.SequenceEqual(new[] { "eu" })
+            && list[1].Name == "Plain" && list[1].Mode == "any" && list[2].Mode == "story" && list[2].Players == 0,
+            string.Join(" | ", list.Select(l => $"{l.Name} {l.Players} {l.Mode}")));
         Check("fastermp: a server that leaves at once is an error with what it said, one that stays gives its fingerprint and is stopped with the game",
             gone == "fmp_server" && stopped && key == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && serving && !FasterMp.Serving,
             $"{gone} {stopped} {serving} | {string.Join(" / ", said.Take(3))}");
@@ -622,8 +674,14 @@ static class SelfTest
         Thread.Sleep(seconds * 1000);
         bool alive = FasterMp.Serving;
         FasterMp.StopServer();
-        lock (lines) Check($"real: FasterMP {package.Tag}'s server starts, gives its certificate and stays up ({seconds} s)", alive && FasterMp.IsFingerprint(key) && !FasterMp.Serving,
-            $"{why} {(key == null ? "" : FasterMp.Code(key))}\n      " + string.Join("\n      ", lines.TakeLast(22)));
+        lock (lines)
+        {
+            Check($"real: FasterMP {package.Tag}'s server starts, gives its certificate and stays up ({seconds} s)", alive && FasterMp.IsFingerprint(key) && !FasterMp.Serving,
+                $"{why} {(key == null ? "" : FasterMp.Code(key))}\n      " + string.Join("\n      ", lines.TakeLast(22)));
+            // What the server said about Solana Cheat and FasterMP Online: read by a person, the test only shows it.
+            Check("real: what the server said of Solana Cheat and Online (read it)", true,
+                "\n      " + string.Join("\n      ", lines.Where(l => l.Contains("solana", StringComparison.OrdinalIgnoreCase) || l.Contains("online", StringComparison.OrdinalIgnoreCase) || l.Contains("error", StringComparison.OrdinalIgnoreCase)).Take(30)));
+        }
     }
 
     // Shaders prepared ahead, this PC's checks, a crash's cause.
@@ -782,6 +840,9 @@ static class SelfTest
                 FasterMp.ModFiles.All(f => new FileInfo(Path.Combine(package.Mod, f)).Length > 500_000) && new FileInfo(package.Server!).Length > 5_000_000
                 && File.Exists(Path.Combine(package.Mod, "LICENSE.txt")) && again == package,
                 string.Join(", ", Directory.GetFiles(package.Mod).Select(f => $"{Path.GetFileName(f)} {new FileInfo(f).Length >> 10} KB")) + $", sixm-server.exe {new FileInfo(package.Server!).Length >> 20} MB");
+            var listed = FasterMp.PublicServers();
+            Check("net: FasterMP's public list is read: servers a game can join, with a fingerprint each", listed.Count > 0 && listed.All(l => FasterMp.IsFingerprint(l.Fingerprint)),
+                $"{listed.Count} servers, the busiest: {string.Join(", ", listed.Take(3).Select(l => $"{l.Players}/{l.Max} {l.Mode}"))}");
         }
         var bare = Ports.Inspect(Path.Combine(root, "vodka"))!;
         foreach (var extra in new[] { Catalog.Mfg, Catalog.Xess })

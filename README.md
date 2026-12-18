@@ -27,7 +27,7 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
 | ▶️ **Play** | Finds the ports already on your PC and starts the one you choose. |
 | 📦 **Install and update** | Downloads a port in one click and keeps it up to date. |
 | 🎯 **Made for your PC** | Reads your graphics card and tells you which ports suit it. |
-| 🌐 **Multiplayer** | Host a game or join a friend's in one click, on FasterMP, with no port to open. |
+| 🌐 **Multiplayer** | Solo or multiplayer from the home page; host, join a friend or any public server in one click, on FasterMP. |
 | 👥 **Friends** | Sign in with Discord or a Solana account, add friends, see who is playing and on which port. |
 | 💾 **Saves** | The same saves on every port, with each save's progress at a glance. |
 | 🎛️ **Settings** | Each port's own settings, graphics, controls and mods, in one place. |
@@ -56,9 +56,18 @@ Multiplayer plays on **[FasterMP](https://github.com/traidy2222/FasterMP)** (GPL
 the project's official files, checks them against the digests GitHub publishes, puts the mod into your port and,
 when you host, runs FasterMP's server on your PC for as long as the game lasts. It changes none of them.
 
-- **Host or join in one click.** Host a game seen by your friends, by everyone on Solana or by no one. A friend
-  joins from their list and their game connects by itself at start; a friend without Solana types the invite code
-  Solana shows into FasterMP's console (F9).
+- **Solo or multiplayer, from the home page.** *Multiplayer* starts the game with FasterMP and no server chosen:
+  you pick one in its browser (F8).
+- **Host or join in one click.** Host a game seen by your friends, by everyone (it is then on FasterMP's public
+  list) or by no one. A friend joins from their list and their game connects by itself at start; a friend without
+  Solana types the invite code Solana shows into FasterMP's console (F9).
+- **Every public server, in Solana.** *Games › Public* is FasterMP's own public list, the one its F8 browser shows:
+  players, mode, tags, and *Join*, which hands the choice to the game through the door FasterMP keeps for launchers.
+- **Solana Cheat, the host's menu.** On the server you host, you are its admin, and F7 (or F3 › Solana Cheat) opens
+  your menu: vehicles everyone sees, weapons, money, health, invincibility, police, teleport, time, weather, traffic.
+  It is a FasterMP resource that runs on your server, so what it does is real for every player. Money is the wallet
+  of FasterMP Online, the game mode Solana switches on for your server (one wallet: there is no separate bank). It
+  works on your own server only: the others are their owners', with their own economy and rules.
 - **No port to open.** FasterMP's server asks the router, or is introduced to each player by FasterMP's own
   service; the games then talk straight to the host.
 - **Free roam, shared.** People, traffic, police and wanted level are the server's, the same for every player, up
@@ -126,5 +135,6 @@ design needs our written permission. See [LICENSE](LICENSE). Third-party compone
 
 The ports are the work of their authors, linked above. Multiplayer is [FasterMP](https://github.com/traidy2222/FasterMP)
 (GPL-3.0-or-later), by traidy2222 and its contributors: Solana installs and starts it, and holds none of its code.
+Solana Cheat's vehicle list comes from [Kerosene](https://github.com/ACDevkit/Kerosene) (MIT).
 The plugin that tells the Discord card which hero you play loads through
 [ViceHook](https://github.com/0x000NULL/vicehook) (MIT).

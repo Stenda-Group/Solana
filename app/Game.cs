@@ -113,6 +113,7 @@ static class Game
     public static Process Start(PortInfo port, PortPrefs prefs, Action<string> log, Action<int> done)
     {
         var plan = Plan(port, prefs);
+        if (prefs.LaunchJoin) plan.Env["SIXM_LAUNCH_JOIN"] = "1";  // that game only, as FasterMP asks
         if (port.Script && plan.Arguments.Contains(ProfileScript)) WriteProfileScript(port, prefs);
         if (plan.Window)
         {

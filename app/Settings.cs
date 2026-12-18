@@ -29,6 +29,9 @@ sealed class PortPrefs
         return copy;
     }
 
+    // For one game: FasterMP joins the public server Solana wrote in launch-join.txt (FasterMp.WriteLaunchJoin).
+    [System.Text.Json.Serialization.JsonIgnore] public bool LaunchJoin { get; set; }
+
     public bool SeriesS { get; set; }
     public bool Intro { get; set; }
     public string Profile { get; set; } = "data";  // the data folder the game starts on (ports started by a script)

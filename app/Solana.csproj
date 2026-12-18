@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Solana</AssemblyName>
     <RootNamespace>Solana</RootNamespace>
-    <Version>0.7.3</Version>
+    <Version>0.8.0</Version>
     <Product>Solana</Product>
     <Description>Launcher and multiplayer for the community PC ports</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -32,6 +32,11 @@
   <!-- The interface (HTML, CSS, JS, images), served from the exe by MainWindow. -->
   <ItemGroup>
     <EmbeddedResource Include="wwwroot\**\*" LogicalName="www/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <!-- Solana Cheat, the host's menu: a FasterMP resource written into the server Solana starts (FasterMp.WriteCheat). -->
+  <ItemGroup>
+    <EmbeddedResource Include="fastermp\**\*" LogicalName="fastermp/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- The multiplayer mod's files, put into the port's mods folder: built by tools\build.ps1 into mods\. -->

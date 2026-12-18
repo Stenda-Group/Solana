@@ -18,6 +18,7 @@ sealed partial class Bridge
     bool _published;      // a hosted game is listed on the server
     System.Threading.Timer? _beat;
     PortInfo? _sessionPort;  // the port that game was started on
+    bool _launchJoin;  // the next game joins the public server written in launch-join.txt
     string _fasterKey = "", _fasterTag = "";  // hosting: the fingerprint of FasterMP's server, and the release played
 
     string Token => Api.Unprotect(_s.Session);
@@ -116,6 +117,17 @@ sealed partial class Bridge
                     Beat();
                     break;
                 }
+            case "playMulti":
+                // The game with FasterMP and no server chosen: the player picks one in its browser (F8).
+                FasterPlay(false, "", null);
+                Beat();
+                break;
+            case "joinPublic":
+                lock (_lock) ApplyOnline(m);
+                FasterPlay(false, Text("join"), FasterMp.IsFingerprint(Text("sixm")) ? Text("sixm") : throw new AppError("bad_address"),
+                    Text("mode") is "free" or "story" ? Text("mode") : "any");
+                Beat();
+                break;
             case "onlineRemove":
                 lock (_lock)
                 {
@@ -259,16 +271,21 @@ sealed partial class Bridge
 
     // A game on FasterMP: its files fetched and put into the port, its server started when hosting, the game told
     // which server to join, then the game itself.
-    void FasterPlay(bool host, string target, string? pin)
+    // host: this PC's server; listed: a server of FasterMP's public list (its mode), joined through launch-join.txt;
+    // no target: the game alone with FasterMP, the player picks a server in its browser; else the server named.
+    void FasterPlay(bool host, string target, string? pin, string? listed = null)
     {
         PortInfo port;
-        string name;
+        string name, language;
+        bool everyone;
         lock (_lock)
         {
             port = RequirePort();
             if (!port.Def.Online) throw new AppError("online_unsupported", port.Kind);
             if (Running()) throw new AppError("game_running");
             name = _me?["name"]?.GetValue<string>() ?? _s.Online.Name;
+            everyone = _s.Online.Visibility == "public";
+            language = _s.Language.Length > 0 ? _s.Language : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
         }
         FasterMp.Package? package = null;
         string? key = pin;
@@ -276,7 +293,7 @@ sealed partial class Bridge
         {
             package = FasterMp.Fetch(host, progress);
             progress(-1);
-            if (host) key = FasterMp.StartServer(package.Server!, name, Log);
+            if (host) key = FasterMp.StartServer(package.Server!, name, Log, everyone: everyone, language: language);
         });
         try
         {
@@ -284,17 +301,19 @@ sealed partial class Bridge
             {
                 if (Running()) throw new AppError("game_running");
                 FasterMp.Install(port, package!);
-                FasterMp.WriteJoin(host ? $"127.0.0.1:{FasterMp.Port}" : target, key, name);
+                if (listed != null) { FasterMp.WriteLaunchJoin(target, key!, listed); FasterMp.KeepName(name); _launchJoin = true; }
+                else if (!host && target.Length == 0) { FasterMp.ForgetLast(); FasterMp.KeepName(name); }
+                else FasterMp.WriteJoin(host ? $"127.0.0.1:{FasterMp.Port}" : target, key, name);
                 _s.For(port.Folder).Mods = true;
                 _s.Online.Host = host;
-                if (!host) _s.Online.Address = target;
+                if (!host && listed == null && target.Length > 0) _s.Online.Address = target;
                 _s.Save();
                 (_session, _hosting, _sessionPort, _fasterKey, _fasterTag) = (true, host, port, host ? key! : "", package!.Tag);
                 // FasterMP plays free roam on a save of its own; the reference save keeps the player's own out of reach.
                 Play(ReferenceSave(port));
             }
         }
-        catch { FasterMp.StopServer(); lock (_lock) (_session, _hosting) = (false, false); throw; }
+        catch { FasterMp.StopServer(); lock (_lock) (_session, _hosting, _launchJoin) = (false, false, false); throw; }
     }
 
     void ApplyOnline(JsonObject m)
@@ -322,6 +341,20 @@ sealed partial class Bridge
     // on the mod of an older Solana, which this one cannot join: left out.
     object Servers(string tab)
     {
+        if (tab == "public")
+        {
+            // FasterMP's own list, the one its F8 browser shows: no account needed.
+            try
+            {
+                var found = FasterMp.PublicServers().Select(l => new { name = l.Name, address = l.Join, sixm = l.Fingerprint, players = l.Players, max = l.Max, tags = l.Tags, mode = l.Mode, listed = true });
+                return new { tab, signedIn = true, rows = found };
+            }
+            catch (Exception e) when (e is AppError or HttpRequestException or IOException or System.Text.Json.JsonException or OperationCanceledException)
+            {
+                Log("public list: " + e.Message);
+                return new { tab, signedIn = true, rows = Array.Empty<object>(), error = "list_down" };
+            }
+        }
         string token = Token;
         if (token.Length == 0) return new { tab, signedIn = false, rows = Array.Empty<object>() };
         var listed = Api.Call("servers", null, token)["servers"] as JsonArray ?? new JsonArray();

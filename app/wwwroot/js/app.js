@@ -198,8 +198,9 @@ function homePage() {
       <h1><span class="grad">${esc(p.kind)}</span><span class="ver">${esc(p.version ? 'v' + p.version.replace(/^v/, '') : '')}</span></h1>
       <div class="badges" style="margin-top:16px">${fitBadge(p)}${mpBadge(p)}${shBadge(p)}</div>
       <div class="playrow">
-        <button class="play ${S.running ? 'running' : ''}" data-act="play" ${canPlay ? '' : 'disabled'}>${ICON.play}${t(S.running ? 'play.running' : 'play')}</button>
-        ${p.online ? `<button class="btn" data-act="go" data-page="online">${ICON.online}${t('home.together')}</button>` : ''}
+        ${S.running ? `<button class="play running" disabled>${ICON.play}${t('play.running')}</button>`
+          : `<button class="play" data-act="play" ${canPlay ? '' : 'disabled'}>${ICON.play}${t(p.online ? 'play.solo' : 'play')}</button>
+        ${p.online ? `<button class="play multi" data-act="playMulti" ${canPlay ? '' : 'disabled'}>${ICON.online}${t('play.multi')}</button>` : ''}`}
         <span class="why">${esc(why)}</span>
       </div>
       ${p.ownLauncher ? `<p class="lead small">${t('home.ownLauncher', esc(p.kind))}</p>` : ''}
@@ -275,7 +276,13 @@ const onSet = (extra = {}) => ({ ...S.online.settings, name: $('#on-name')?.valu
 
 function serverRows() {
   if (!servers || servers.tab !== serverTab) return `<div class="empty">${t('on.searching')}</div>`;
-  if (servers.error) return `<div class="empty">${esc(servers.error)}</div>`;
+  if (servers.error) return `<div class="empty">${servers.error === 'list_down' ? t('on.listDown') : esc(servers.error)}</div>`;
+  // FasterMP's public list (its F8 browser): who plays, the mode, and a join through the game's own launcher door.
+  if (serverTab === 'public') return servers.rows.length ? servers.rows.map(r => `<div class="srv"><div style="min-width:0"><b class="ellipsis" style="display:block">${esc(r.name)}</b>
+      <span class="muted small ellipsis" style="display:block">${r.mode !== 'any' ? t('on.mode.' + r.mode) + (r.tags.length ? ' · ' : '') : ''}${esc(r.tags.join(' · '))}</span></div>
+      <span class="tag ${r.players ? 'ok' : ''}" style="justify-self:end">${ICON.online}${r.players}${r.max ? ' / ' + r.max : ''}</span>
+      <button class="btn small primary" data-act="joinPublic" data-join="${esc(r.address)}" data-sixm="${esc(r.sixm)}" data-mode="${esc(r.mode)}" ${S.task || S.running ? 'disabled' : ''}>${t('on.join')}</button></div>`).join('')
+    : `<div class="empty">${t('on.none')}</div>`;
   if (!servers.signedIn) return `<div class="empty">${t('on.needAccount')}<div style="margin-top:12px"><button class="btn small primary" data-act="go" data-page="account">${t('acc.signin')}</button></div></div>`;
   if (!servers.rows.length) return `<div class="empty">${t('on.none')}</div>`;
   return servers.rows.map(r => `<div class="srv"><div class="row" style="flex-wrap:nowrap;min-width:0">${r.host ? avatar(r.host) : ''}<b class="ellipsis">${esc(r.name || r.address)}</b></div>
@@ -314,6 +321,7 @@ function hostTab(o, st) {
     <div class="card form"><h3>${t('on.hostT')}</h3>
       <div class="opt"><label>${t('on.visibility')}</label><div class="seg">${seg}</div></div>
       <p class="muted small" style="margin:0">${t('on.fmp.d')}</p>
+      <p class="muted small" style="margin:0">${t('on.cheat')}</p>
       <button class="btn primary wide" data-act="host" ${S.task ? 'disabled' : ''}>${ICON.play}${t('on.host')}</button></div>
     <div class="card form"><h3>${t('on.fmp.code')}</h3>
       ${o.code ? `<div class="addr"><code>connect ${esc(o.code)}</code><button class="btn small" data-act="copyText" data-text="connect ${esc(o.code)}">${t('on.copy')}</button></div>` : `<p class="muted small" style="margin:0">${t('on.fmp.noCode')}</p>`}
@@ -772,6 +780,8 @@ const ACTIONS = {
   // One multiplayer setting changed by a click: kept at once, with what is being typed beside it.
   onSet: d => act('onlineSave', { settings: onSet({ [d.k]: d.v === 'true' ? true : d.v === 'false' ? false : d.v }) }),
   host: () => act('host', { settings: onSet() }),
+  playMulti: () => act('playMulti'),
+  joinPublic: d => act('joinPublic', { settings: onSet(), join: d.join, sixm: d.sixm, mode: d.mode }),
   // A listed game says which FasterMP server it is by its fingerprint; typed, an invite code or an address.
   connect: async d => {
     if (await act('connect', { settings: onSet(), address: d.port ? `${d.address}:${d.port}` : d.address, name: d.name || '', sixm: d.sixm || '' })) { page = 'online'; render(false); }
