@@ -59,7 +59,7 @@ let page = 'home';
 let scanning = true;
 let catalog = null;         // { families }, null while it loads
 let servers = null;         // the multiplayer games of the open tab, null while they are looked for
-let serverTab = 'friends', onTab = 'games';  // onTab: Parties, Héberger une partie or Mon joueur
+let serverTab = 'public', onTab = 'games';  // onTab: Parties, Héberger une partie or Mon joueur
 let authMode = 'login';     // the account form shown: login, register, forgot
 let muted = true;           // the trailer's sound
 let cfg = null;             // the selected port's settings and controls
@@ -306,7 +306,7 @@ function onlinePage() {
 
 // "Parties": the games one can join, from Solana's lists or by what the host gave (an invite code, an address).
 function gamesTab(o) {
-  const filters = ['friends', 'public'].map(x => `<button class="${serverTab === x ? 'on' : ''}" data-act="serverTab" data-tab="${x}">${t('on.tab.' + x)}</button>`).join('');
+  const filters = ['public', 'friends'].map(x => `<button class="${serverTab === x ? 'on' : ''}" data-act="serverTab" data-tab="${x}">${t('on.tab.' + x)}</button>`).join('');
   return `<div class="subnav">${filters}<span class="grow"></span><button class="btn small" data-act="serverTab" data-tab="${serverTab}">${ICON.refresh}${t('lib.rescan')}</button></div>
     <div class="card" style="padding:8px">${serverRows()}</div>
     <div class="card form" style="margin-top:14px"><h3>${t('on.joinT')}</h3>
