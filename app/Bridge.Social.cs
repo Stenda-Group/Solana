@@ -21,6 +21,8 @@ sealed partial class Bridge
     FakePlayer? _fake;
     System.Threading.Timer? _beat, _meeting;
     PortInfo? _sessionPort;  // the port that game was started on
+    bool _faster;            // that game is on FasterMP
+    string _fasterKey = "", _fasterTag = "";  // hosting on FasterMP: the server's fingerprint, and the release played
 
     string Token => Api.Unprotect(_s.Session);
 
@@ -109,9 +111,16 @@ sealed partial class Bridge
                 break;
             case "onlineSave": lock (_lock) { ApplyOnline(m); _s.Save(); } break;
             case "host":
-                lock (_lock) { ApplyOnline(m); _s.Online.Host = true; OnlinePlay(); }
-                Beat();
-                break;
+                {
+                    bool faster;
+                    lock (_lock) { ApplyOnline(m); _s.Online.Host = true; faster = _s.Online.Engine == "fastermp"; if (!faster) OnlinePlay(); }
+                    if (faster) FasterPlay(true, "", null);
+                    Beat();
+                    break;
+                }
+            case "openFaster":
+                Process.Start(new ProcessStartInfo(FasterMp.Page) { UseShellExecute = true })?.Dispose();
+                return true;
             case "connTest":
                 {
                     var (testAddress, testPort) = ParseAddress(Text("address"), m["port"]?.GetValue<int>() ?? 27350);
@@ -127,6 +136,16 @@ sealed partial class Bridge
                 }
             case "sendLogs": SendLogs(); break;
             case "connect":
+                if (Text("engine") == "fastermp")
+                {
+                    lock (_lock) ApplyOnline(m);
+                    // An invite code names the server; an address says where it is, and the fingerprint which one.
+                    string typed = Text("address"), sixm = Text("sixm");
+                    var (host, hostPort) = FasterMp.ReadCode(typed) == null ? ParseAddress(typed, FasterMp.Port) : ("", 0);
+                    FasterPlay(false, FasterMp.ReadCode(typed) ?? $"{host}:{hostPort}", FasterMp.IsFingerprint(sixm) ? sixm : null);
+                    Beat();
+                    break;
+                }
                 lock (_lock)
                 {
                     ApplyOnline(m);
@@ -156,6 +175,7 @@ sealed partial class Bridge
                 {
                     if (Running()) throw new AppError("game_running");
                     OnlineMod.Uninstall(RequirePort());
+                    FasterMp.Uninstall(RequirePort());
                 }
                 break;
             case "fake":  // a pretend partner on this PC, for trials
@@ -279,6 +299,17 @@ sealed partial class Bridge
     // game is told too, and listed to nobody: who was given the address can then knock (Meet). Returns the knocks.
     JsonNode? Publish(PortInfo port, OnlineSettings online, Internet.Result? internet, string token)
     {
+        if (_faster)
+        {
+            // FasterMP's server finds its own way in (the router, or an introduction): Solana says where it is, and which one.
+            if (_fasterKey.Length == 0 || !FasterMp.Serving || (PublicAddress() ?? VpnAddress()) is not { } at) return null;
+            return Api.Call("serverPublish", new JsonObject
+            {
+                ["name"] = (_me?["name"]?.GetValue<string>() ?? online.Name), ["address"] = $"{at}:{FasterMp.Port}", ["port_kind"] = port.Kind,
+                ["players"] = 1, ["max_players"] = FasterMp.MaxPlayers, ["visibility"] = online.Visibility, ["build"] = "1.0.2.1",
+                ["mod_version"] = "FasterMP " + _fasterTag, ["tunnel"] = "", ["sixm"] = _fasterKey,
+            }, token)["knocks"];
+        }
         string seen = OnlineMod.ReadNet(_sessionPort ?? port).address;
         string? lone = internet?.PublicAddress is { Length: > 0 } opened ? opened : PublicAddress() ?? VpnAddress();
         string? address = seen.Length > 0 ? seen : lone == null ? null : $"{lone}:{online.Port}";
@@ -304,7 +335,7 @@ sealed partial class Bridge
             bool hosting;
             OnlineSettings online;
             Internet.Result? internet;
-            lock (_lock) { port = _sessionPort; hosting = _hosting; online = _s.Online; internet = _internet; if (!_session || port == null) return; }
+            lock (_lock) { port = _sessionPort; hosting = _hosting; online = _s.Online; internet = _internet; if (!_session || _faster || port == null) return; }
             if (!Running()) return;
             var (mine, partner) = OnlineMod.ReadNet(port);
             if (partner) { if (hosting) OnlineMod.WritePeer(port, ""); return; }
@@ -374,6 +405,7 @@ sealed partial class Bridge
         _session = true;
         _hosting = _s.Online.Host;
         _sessionPort = port;
+        (_faster, _fasterKey) = (false, "");
         // The host's tunnel, ready for a guest whose router will not let the games talk straight (Relay.cs).
         if (_hosting && Environment.GetEnvironmentVariable("SOLANA_TEST_NO_RELAY") != "1")
         {
@@ -384,9 +416,54 @@ sealed partial class Bridge
         // The plugin speaks the language of the app: the system's when none was chosen.
         string language = _s.Language.Length > 0 ? _s.Language : System.Globalization.CultureInfo.CurrentUICulture.TwoLetterISOLanguageName;
         if (Running()) { OnlineMod.WriteIni(port, _s.Online, name, language); return; }
+        FasterMp.StopServer();
+        FasterMp.Rest(port);  // one multiplayer mod at a time
         OnlineMod.Install(port, _s.Online, name, language);
         // The two players on one save: Solana's reference save, for the host as for the guest.
         Play(ReferenceSave(port));
+    }
+
+    // A game on FasterMP: its files fetched and put into the port, its server started when hosting, the game told
+    // which server to join, then the game itself.
+    void FasterPlay(bool host, string target, string? pin)
+    {
+        PortInfo port;
+        string name;
+        lock (_lock)
+        {
+            port = RequirePort();
+            if (!port.Def.Online) throw new AppError("online_unsupported", port.Kind);
+            if (Running()) throw new AppError("game_running");
+            name = _me?["name"]?.GetValue<string>() ?? _s.Online.Name;
+        }
+        FasterMp.Package? package = null;
+        string? key = pin;
+        Job("fastermp", port.Kind, progress =>
+        {
+            package = FasterMp.Fetch(host, progress);
+            progress(-1);
+            if (host) key = FasterMp.StartServer(package.Server!, name, Log);
+        });
+        try
+        {
+            lock (_lock)
+            {
+                if (Running()) throw new AppError("game_running");
+                OnlineMod.Rest(port);  // one multiplayer mod at a time
+                FasterMp.Install(port, package!);
+                FasterMp.WriteJoin(host ? $"127.0.0.1:{FasterMp.Port}" : target, key, name);
+                _s.For(port.Folder).Mods = true;
+                _s.Online.Host = host;
+                if (!host) _s.Online.Address = target;
+                _s.Save();
+                (_session, _hosting, _sessionPort, _faster, _fasterKey, _fasterTag) = (true, host, port, true, host ? key! : "", package!.Tag);
+                _hostRelay?.Dispose();
+                _hostRelay = null;
+                // FasterMP plays free roam on a save of its own; the reference save keeps the player's own out of reach.
+                Play(ReferenceSave(port));
+            }
+        }
+        catch { FasterMp.StopServer(); lock (_lock) (_session, _hosting) = (false, false); throw; }
     }
 
     void ApplyOnline(JsonObject m)
@@ -402,6 +479,7 @@ sealed partial class Bridge
         o.GuestCheats = r["guestCheats"]?.GetValue<bool>() ?? o.GuestCheats;
         o.ShareSession = r["shareSession"]?.GetValue<bool>() ?? o.ShareSession;
         if (r["visibility"]?.GetValue<string>() is "friends" or "public" or "private") o.Visibility = r["visibility"]!.GetValue<string>();
+        if (r["engine"]?.GetValue<string>() is "fastermp" or "solana") o.Engine = r["engine"]!.GetValue<string>();
     }
 
     // The page sends model keys and colours as hex: anything else stays out of the .ini.
@@ -447,6 +525,7 @@ sealed partial class Bridge
                 {
                     address = at.address, port = at.port, name = s?["name"]?.GetValue<string>() ?? "", host = s?["host"], kind = s?["port_kind"]?.GetValue<string>() ?? "",
                     players = s?["players"]?.GetValue<int>() ?? 0, max = s?["max_players"]?.GetValue<int>() ?? 0, online = true, friend, ping = (int?)null, favorite = false,
+                    sixm = s?["sixm"]?.GetValue<string>() ?? "",
                 });
             }
             return new { tab, signedIn = true, rows };
@@ -474,7 +553,7 @@ sealed partial class Bridge
                     address = r.Address, port = r.Port,
                     name = r.Online ? r.Name : saved.FirstOrDefault(s => s.Is(r.Address, r.Port))?.Name ?? "",
                     host = (JsonNode?)null, kind = "", players = r.Players, max = r.MaxPlayers, online = r.Online, friend = false, ping = (int?)r.Ping,
-                    favorite = _s.Online.Favorites.Any(f => f.Is(r.Address, r.Port)),
+                    favorite = _s.Online.Favorites.Any(f => f.Is(r.Address, r.Port)), sixm = "",
                 }).ToList(),
             };
         }
@@ -485,9 +564,11 @@ sealed partial class Bridge
         var o = _s.Online;
         return new
         {
-            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, shareSession = o.ShareSession, visibility = o.Visibility },
+            settings = new { name = o.Name, port = o.Port, character = o.Character, color = o.Color, viceMenu = o.ViceMenu, guestCheats = o.GuestCheats, shareSession = o.ShareSession, visibility = o.Visibility, engine = o.Engine },
+            // On FasterMP: whether the game running is, and the code a friend without Solana types to join this PC's server.
+            faster = new { live = _faster && _session && Running(), code = _fasterKey.Length > 0 && FasterMp.Serving ? FasterMp.Code(_fasterKey) : null },
             session = new { active = _session && Running(), host = o.Host, address = o.Address, port = o.Host ? o.Port : o.JoinPort },
-            supported = port?.Def.Online ?? false, installed = port != null && OnlineMod.Installed(port),
+            supported = port?.Def.Online ?? false, installed = port != null && (OnlineMod.Installed(port) || FasterMp.Installed(port)),
             // What a distant partner types: the public address, and a game VPN's. A local address is of no use to them.
             addresses = LocalAddresses().Where(a => a.network != "lan").Select(a => new { a.address, a.network }).ToArray(), listed = _published && o.Visibility != "private",
             publicAddress = _internet?.PublicAddress is { Length: > 0 } opened ? opened : PublicAddress(),
@@ -528,6 +609,7 @@ sealed partial class Bridge
         _presenceTimer?.Dispose();
         lock (_presenceLock) _presence.Close();
         _fake?.Dispose();
+        if (!Running()) FasterMp.StopServer();  // a game still running keeps its server: the next one hosted takes it over
         // The server forgets a silent player after 90 s by itself: nothing to say on the way out.
     }
 }

@@ -17,6 +17,7 @@ sealed class SavedServer
 sealed class OnlineSettings
 {
     public string Name { get; set; } = Environment.UserName;  // used when not signed in
+    public string Engine { get; set; } = "fastermp";   // what a game is hosted on: FasterMP (FasterMp.cs), or "solana", Solana's first mod
     public bool Host { get; set; } = true;
     public string Address { get; set; } = "";
     public int Port { get; set; } = 27350;             // the port hosted on

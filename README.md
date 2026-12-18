@@ -7,7 +7,7 @@
 
 <h1 align="center">Solana</h1>
 
-<p align="center"><b>One launcher for the GTA VI PC ports, with two-player co-op built in.</b><br>
+<p align="center"><b>One launcher for the GTA VI PC ports, with multiplayer built in.</b><br>
 Pick a port, press Play, invite a friend. One file, no install, five languages.</p>
 
 <p align="center">
@@ -27,7 +27,7 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
 | ▶️ **Play** | Finds the ports already on your PC and starts the one you choose. |
 | 📦 **Install and update** | Downloads a port in one click and keeps it up to date. |
 | 🎯 **Made for your PC** | Reads your graphics card and tells you which ports suit it. |
-| 🌐 **Multiplayer** | Two-player co-op: host a game or join a friend's, with no port to open. |
+| 🌐 **Multiplayer** | Host a game or join a friend's in one click, on FasterMP, with no port to open. |
 | 👥 **Friends** | Sign in with Discord or a Solana account, add friends, see who is playing and on which port. |
 | 💾 **Saves** | The same saves on every port, with each save's progress at a glance. |
 | 🎛️ **Settings** | Each port's own settings, graphics, controls and mods, in one place. |
@@ -53,6 +53,26 @@ these ports and is still being tried out.
 ## Multiplayer
 
 <p align="center"><img src="docs/multiplayer.png" alt="The Multiplayer tab" width="92%"></p>
+
+Multiplayer plays on **[FasterMP](https://github.com/traidy2222/FasterMP)** (GPL-3.0-or-later). Solana downloads
+the project's official files, checks them against the digests GitHub publishes, puts the mod into your port and,
+when you host, runs FasterMP's server on your PC for as long as the game lasts. It changes none of them.
+
+- **Host or join in one click.** Host a game seen by your friends, by everyone on Solana or by no one. A friend
+  joins from their list and their game connects by itself at start; a friend without Solana types the invite code
+  Solana shows into FasterMP's console (F9).
+- **No port to open.** FasterMP's server asks the router, or is introduced to each player by FasterMP's own
+  service; the games then talk straight to the host.
+- **Free roam, shared.** People, traffic, police and wanted level are the server's, the same for every player, up
+  to eight. Story missions are not played together: no multiplayer of this game does that yet.
+- **Solo stays solo.** FasterMP steps aside when you press Play, and comes back for a multiplayer game. What it
+  sends, and to whom, is in [its own privacy notes](https://github.com/traidy2222/FasterMP/blob/main/docs/players/privacy.md).
+- **Your saves are left alone.** A multiplayer game starts in a folder of its own, on Solana's reference save.
+
+### Solana's first mod
+
+The two-player mod of Solana's earlier versions is still there: *Host a game › Engine › Solana*. A game hosted on
+it is joined on it, whatever the guest's own choice.
 
 - **Host or join.** Host a game seen by your friends, by everyone or by no one, or join one from your friends'
   list, the public list, your local network, your favourites or your history — or simply type the host's address.
@@ -148,7 +168,9 @@ design needs our written permission. See [LICENSE](LICENSE). Third-party compone
 
 ## Credits
 
-The ports are the work of their authors, linked above. Multiplayer loads through
+The ports are the work of their authors, linked above. Multiplayer is [FasterMP](https://github.com/traidy2222/FasterMP)
+(GPL-3.0-or-later), by traidy2222 and its contributors: Solana installs and starts it, and holds none of its code.
+Solana's first mod loads through
 [ViceHook](https://github.com/0x000NULL/vicehook) (MIT). Some of its tuning comes from the notes of
 [LuzLink](https://github.com/acuteflower/luzlink) (MIT), as does the store robbery; the relay and the duels follow
 ideas from [Vice Link](https://git.gtahub.st/NextMP/ViceLink), the name tags and session bar from

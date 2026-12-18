@@ -132,8 +132,10 @@ sealed partial class Bridge
                 case "play":
                     // A solo game: the multiplayer plugin steps aside first.
                     if (Selected() is { } solo && OnlineMod.Installed(solo) && !Running()) OnlineMod.Rest(solo);
+                    if (Selected() is { } alone && !Running()) { FasterMp.Rest(alone); FasterMp.StopServer(); FasterMp.Orphans(); }
                     _hosting = false;
                     _session = false;
+                    (_faster, _fasterKey) = (false, "");
                     _hostRelay?.Dispose();
                     _hostRelay = null;
                     Play();
@@ -619,6 +621,7 @@ sealed partial class Bridge
                 ReadCrash(port, code);
                 Activity.Note("game.exit", new { port = port.Kind, version = port.Version, code, minutes = (int)(DateTime.UtcNow - started).TotalMinutes, why = _crash?.Why });
                 if (Ports.GameRunning()) return;
+                FasterMp.StopServer();
                 RejoinSaves(port);
                 if (coop) DropBorrowed(port);
                 else SyncSaves(port, profile, pull: false);

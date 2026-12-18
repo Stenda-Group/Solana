@@ -46,6 +46,7 @@ static class SelfTest
             Check("session log: addresses masked", SessionLog.Mask("E 1 partner arrived from 86.247.12.3:27350, v1.2.3") == "E 1 partner arrived from x.x.x.x:27350, v1.2.3");
             OwnUpdate(root);
             Health(root);
+            Faster(root);
             if (real != null) SavesOn(real, root);
             if (real != null && int.TryParse(Environment.GetEnvironmentVariable("SOLANA_TEST_SHADERS"), out int seconds)) RealShaders(real, seconds);
             if (Environment.GetEnvironmentVariable("SOLANA_TEST_NET") == "1") Network(root);
@@ -592,6 +593,95 @@ static class SelfTest
         installer.CleanStage(stage);
     }
 
+    // FasterMP: what is taken from its release, put into a port, told to the game, and its server on the host's PC.
+    static void Faster(string root)
+    {
+        const string print = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+        Check("fastermp: the invite code is the one FasterMP makes of a fingerprint, and is read back as typed",
+            FasterMp.Code(print) == "sixm-04hm-asw9-nf6y" && FasterMp.ReadCode(" SIXM 04HM-ASW9 NF6Y ") == "sixm-04hm-asw9-nf6y" && FasterMp.ReadCode("sixm-o4hm-asw9-nf6y") == "sixm-04hm-asw9-nf6y"
+            && FasterMp.ReadCode("sixm-04hm") == null && FasterMp.ReadCode("203.0.113.5:30120") == null && FasterMp.ReadCode("sixm-04hm-asw9-nf6u") == null
+            && FasterMp.Fingerprint(System.Text.Encoding.ASCII.GetBytes("abc")) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            && FasterMp.IsFingerprint(print) && !FasterMp.IsFingerprint(print.ToUpperInvariant()) && !FasterMp.IsFingerprint("ab"), FasterMp.Code(print));
+        Check("fastermp: a name it takes without asking, or none",
+            FasterMp.PlayerName("Azunis") == "Azunis" && FasterMp.PlayerName(" J'ai  un_nom-très long de joueur ") == "Jai un_nom-trs l" && FasterMp.PlayerName("é") == null
+            && FasterMp.PlayerName("ab") == null && FasterMp.PlayerName("-_ Bob _-") == "Bob", FasterMp.PlayerName(" J'ai  un_nom-très long de joueur ") ?? "null");
+
+        string Release(string tag, string modUrl, string? digest) => JsonSerializer.Serialize(new
+        {
+            tag_name = tag,
+            assets = new object[]
+            {
+                new { name = "sixm-mod-p11.zip", size = 10L, browser_download_url = modUrl, digest },
+                new { name = "sixm-server-p11.zip", size = 20L, browser_download_url = $"https://github.com/traidy2222/FasterMP/releases/download/{tag}/sixm-server-p11.zip", digest = "sha256:" + print },
+                new { name = "sixm.dll", size = 30L, browser_download_url = "https://example.test/sixm.dll", digest = "" },
+            },
+        });
+        JsonElement Parse(string json) { using var doc = JsonDocument.Parse(json); return doc.RootElement.Clone(); }
+        const string good = "https://github.com/traidy2222/FasterMP/releases/download/p11.200/sixm-mod-p11.zip";
+        var read = FasterMp.Read(Parse(Release("p11.200", good, "sha256:" + print)));
+        Check("fastermp: a release gives its two archives, from the project's own downloads and with GitHub's digest, or nothing",
+            read.tag == "p11.200" && read.assets["mod"] == (good, print, 10L) && read.assets["server"].size == 20 && read.assets.Count == 2
+            && Code(() => FasterMp.Read(Parse(Release("p11.200", "https://example.test/sixm-mod-p11.zip", "sha256:" + print)))) == "feed"
+            && Code(() => FasterMp.Read(Parse(Release("p11.200", good, null)))) == "feed" && Code(() => FasterMp.Read(Parse(Release("p11.200", good, "sha256:abc")))) == "feed"
+            && Code(() => FasterMp.Read(Parse(Release("../p11", good, "sha256:" + print)))) == "feed");
+
+        string Make(string name, params (string file, string text)[] files)
+        {
+            string dir = Path.Combine(root, "fastermp", name);
+            foreach (var (file, text) in files) { Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(dir, file))!); File.WriteAllText(Path.Combine(dir, file), text); }
+            return dir;
+        }
+        var port = Ports.Inspect(Make("vodka", ("vodka.exe", "x"), (@"mods\SolanaOnline.asi", "ours"), (@"mods\other.dll", "theirs")))!;
+        string mods = Ports.ModsDir(port);
+        string Mod(string f) => File.Exists(Path.Combine(mods, f)) ? File.ReadAllText(Path.Combine(mods, f)) : "";
+        var first = new FasterMp.Package("p11.200", Make("pkg1", ("sixm.dll", "client 200"), ("sixm_host.dll", "host 200"), ("LICENSE.txt", "GPL")), null);
+        var second = new FasterMp.Package("p11.201", Make("pkg2", ("sixm.dll", "client 201"), ("sixm_host.dll", "host 201")), null);
+        bool none = !FasterMp.Installed(port);
+        FasterMp.Install(port, first);
+        bool put = FasterMp.Installed(port) && Mod("sixm.dll") == "client 200" && Mod("sixm_host.dll") == "host 200" && Mod("FasterMP-LICENSE.txt") == "GPL";
+        File.WriteAllText(Path.Combine(mods, "sixm.dll"), "client 200, updated in game");
+        FasterMp.Install(port, first);
+        bool keptOwn = Mod("sixm.dll") == "client 200, updated in game";
+        FasterMp.Rest(port);
+        bool aside = !FasterMp.Installed(port) && Mod("sixm.dll.off") == "client 200, updated in game" && Mod("sixm_host.dll.off") == "host 200" && Mod("other.dll") == "theirs";
+        FasterMp.Install(port, second);
+        bool newer = Mod("sixm.dll") == "client 201" && Mod("sixm_host.dll") == "host 201" && !File.Exists(Path.Combine(mods, "sixm.dll.off")) && !File.Exists(Path.Combine(mods, "sixm_host.dll.off"));
+        FasterMp.Uninstall(port);
+        Check("fastermp: its two files go into the port, step aside for a solo game, keep the mod's own update until a newer release, and leave other mods alone",
+            none && put && keptOwn && aside && newer && !FasterMp.Installed(port) && Mod("other.dll") == "theirs" && Mod("SolanaOnline.asi") == "ours"
+            && Directory.GetFiles(mods).Length == 2, $"{none} {put} {keptOwn} {aside} {newer} | {string.Join(", ", Directory.GetFiles(mods).Select(Path.GetFileName))}");
+
+        string former = FasterMp.DataDir;
+        FasterMp.DataDir = Path.Combine(root, "fastermp", "data");
+        try
+        {
+            string Data(string f) => File.Exists(Path.Combine(FasterMp.DataDir, f)) ? File.ReadAllText(Path.Combine(FasterMp.DataDir, f)) : "";
+            FasterMp.WriteJoin("203.0.113.5:30120", print, "Azunis");
+            bool byAddress = Data("last-server.txt") == "203.0.113.5:30120 " + print && Data("last-server-mode.txt") == "free" && Data("name.txt") == "Azunis";
+            FasterMp.WriteJoin("sixm-04hm-asw9-nf6y", null, "Someone Else");
+            Check("fastermp: the game is told which server to join at start, checked by its fingerprint, and a name already chosen is kept",
+                byAddress && Data("last-server.txt") == "sixm-04hm-asw9-nf6y" && Data("name.txt") == "Azunis", Data("last-server.txt"));
+        }
+        finally { FasterMp.DataDir = former; }
+
+        Check("fastermp: the server is started for friends, with a name that cannot break out of its quotes",
+            FasterMp.ServerArguments("Azu\"nis\\ --who everyone") == "--who friends --name \"Azunis --who everyone\" --max-players 8 --bind 0.0.0.0:30120", FasterMp.ServerArguments("Azu\"nis\\ --who everyone"));
+        // The server's place taken by a program that waits (cmd) or leaves at once (where): starting, reading the
+        // certificate, stopping. FasterMP's own server is not run by this test.
+        string system = Environment.GetFolderPath(Environment.SpecialFolder.System), cert = Path.Combine(FasterMp.ServerDir, "sixm-server.cert");
+        var said = new List<string>();
+        string? gone = Code(() => FasterMp.StartServer(Path.Combine(system, "where.exe"), "Azunis", l => { lock (said) said.Add(l); }, 5));
+        bool stopped = !FasterMp.Serving;
+        File.WriteAllBytes(cert, System.Text.Encoding.ASCII.GetBytes("abc"));
+        string key = FasterMp.StartServer(Path.Combine(system, "cmd.exe"), "Azunis", _ => { }, 5);
+        bool serving = FasterMp.Serving;
+        FasterMp.StopServer();
+        Check("fastermp: a server that leaves at once is an error with what it said, one that stays gives its fingerprint and is stopped with the game",
+            gone == "fmp_server" && stopped && key == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && serving && !FasterMp.Serving,
+            $"{gone} {stopped} {serving} | {string.Join(" / ", said.Take(3))}");
+        File.Delete(cert);
+    }
+
     // Shaders prepared ahead, this PC's checks, a crash's cause.
     static void Health(string root)
     {
@@ -738,6 +828,17 @@ static class SelfTest
         var (offers, failed) = Catalog.Offers(Catalog.DetectGpu());
         Check("net: the catalog lists every family", Catalog.Listed.All(id => offers.Any(o => o.Id == id)) && failed.Count == 0,
             string.Join(", ", offers.Select(o => $"{o.Name} {o.Tag} {o.Size >> 20} MB")) + (failed.Count > 0 ? " | failed: " + string.Join(", ", failed) : ""));
+        // FasterMP's own release: both archives, checked against GitHub's digests, unpacked. Nothing of it is run.
+        string[]? wanted = Environment.GetEnvironmentVariable("SOLANA_TEST_NET_ONLY")?.Split(',');
+        if (wanted == null || wanted.Contains("fastermp"))
+        {
+            var package = FasterMp.Fetch(server: true, _ => { });
+            var again = FasterMp.Fetch(server: true, _ => throw new InvalidOperationException("downloaded twice"));
+            Check($"net: FasterMP {package.Tag} is downloaded, verified and unpacked: the mod's two files and the server",
+                FasterMp.ModFiles.All(f => new FileInfo(Path.Combine(package.Mod, f)).Length > 500_000) && new FileInfo(package.Server!).Length > 5_000_000
+                && File.Exists(Path.Combine(package.Mod, "LICENSE.txt")) && again == package,
+                string.Join(", ", Directory.GetFiles(package.Mod).Select(f => $"{Path.GetFileName(f)} {new FileInfo(f).Length >> 10} KB")) + $", sixm-server.exe {new FileInfo(package.Server!).Length >> 20} MB");
+        }
         var bare = Ports.Inspect(Path.Combine(root, "vodka"))!;
         foreach (var extra in new[] { Catalog.Mfg, Catalog.Xess })
         {

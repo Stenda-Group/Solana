@@ -210,7 +210,7 @@ function homePage() {
 }
 
 function personRow(f) {
-  const join = f.server ? `<button class="btn small primary" data-act="joinFriend" data-address="${esc(f.server.address)}" data-name="${esc(f.name)}">${t('on.join')}</button>` : '';
+  const join = f.server ? `<button class="btn small primary" data-act="joinFriend" data-address="${esc(f.server.address)}" data-sixm="${esc(f.server.sixm || '')}" data-name="${esc(f.name)}">${t('on.join')}</button>` : '';
   return `<div class="person">${avatar(f, 'has-dot')}<div class="who"><b>${esc(f.name)}</b><span>${esc(f.server ? t('fr.hosting') + (f.server.port_kind ? ' · ' + f.server.port_kind : '') : stateText(f))}</span></div>${join}</div>`;
 }
 
@@ -282,9 +282,9 @@ function serverRows() {
   if (!servers.signedIn) return `<div class="empty">${t('on.needAccount')}<div style="margin-top:12px"><button class="btn small primary" data-act="go" data-page="account">${t('acc.signin')}</button></div></div>`;
   if (!servers.rows.length) return `<div class="empty">${t('on.none')}</div>`;
   return servers.rows.map(r => {
-    const at = `data-address="${esc(r.address)}" data-port="${r.port}" data-name="${esc(r.name)}"`, listed = ['friends', 'public'].includes(serverTab);
+    const at = `data-address="${esc(r.address)}" data-port="${r.port}" data-name="${esc(r.name)}" data-sixm="${esc(r.sixm || '')}" data-listed="1"`, listed = ['friends', 'public'].includes(serverTab);
     return `<div class="srv ${r.online ? '' : 'off'}"><div class="row" style="flex-wrap:nowrap;min-width:0">${r.host ? avatar(r.host) : ''}<b class="ellipsis">${esc(r.name || r.address)}</b></div>
-      <span class="muted small ellipsis">${esc(r.kind || (listed ? '' : r.address + ':' + r.port))}</span>
+      <span class="muted small ellipsis">${r.sixm ? 'FasterMP · ' : ''}${esc(r.kind || (listed ? '' : r.address + ':' + r.port))}</span>
       <span class="muted small">${r.online ? r.players + ' / ' + r.max : t('on.offline')}</span>
       <span class="muted small">${r.ping != null && r.online ? r.ping + ' ms' : ''}</span>
       <div class="row" style="flex-wrap:nowrap;justify-content:end">
@@ -302,7 +302,7 @@ function onlinePage() {
     return `<div class="card" style="max-width:640px"><b>${t('on.unsupported', esc(p.kind))}</b>${works ? `<p class="muted" style="margin:8px 0 14px">${t('on.works', esc(works))}</p>` : '<p></p>'}<button class="btn primary" data-act="go" data-page="library">${t('nav.library')}</button></div>`;
   }
   const st = o.settings, live = o.session.active, name = S.account.user?.name;
-  const banner = live ? `<div class="card row" style="margin-bottom:14px;border-color:rgba(79,227,164,.45)"><span class="pill live">${t('pill.game')}</span><b class="grow">${o.session.host ? t('on.live.host', o.session.port) : t('on.live.join', esc(o.session.address))}</b>${o.session.host ? `<span class="muted small">${o.listed ? t('on.listed') : st.visibility === 'private' ? '' : t('on.notListed')}</span>` : ''}</div>` : '';
+  const banner = live ? `<div class="card row" style="margin-bottom:14px;border-color:rgba(79,227,164,.45)"><span class="pill live">${t('pill.game')}</span><b class="grow">${o.faster.live ? t(o.session.host ? 'on.live.fmpHost' : 'on.live.fmpJoin') : o.session.host ? t('on.live.host', o.session.port) : t('on.live.join', esc(o.session.address))}</b>${o.session.host ? `<span class="muted small">${o.listed ? t('on.listed') : st.visibility === 'private' ? '' : t('on.notListed')}</span>` : ''}</div>` : '';
   const tabs = [['games', ICON.online, 'on.servers'], ['host', ICON.play, 'on.hostT'], ['player', ICON.user, 'on.player']]
     .map(([k, i, l]) => `<button class="${onTab === k ? 'on' : ''}" data-act="onTab" data-tab="${k}">${i || ''}${t(l)}</button>`).join('');
   return `${banner}<div class="ptabs">${tabs}</div><div class="rise">${onTab === 'host' ? hostTab(o, st) : onTab === 'player' ? playerTab(o, st, name) : gamesTab(o)}</div>`;
@@ -314,36 +314,55 @@ function gamesTab(o) {
   return `<div class="subnav">${filters}<span class="grow"></span><button class="btn small" data-act="serverTab" data-tab="${serverTab}">${ICON.refresh}${t('lib.rescan')}</button></div>
     <div class="card" style="padding:8px">${serverRows()}</div>
     <div class="card form" style="margin-top:14px"><h3>${t('on.joinT')}</h3>
-      <form class="row" data-form="join" style="flex-wrap:nowrap"><input class="field grow" id="join" placeholder="${t('on.address')}" value="${esc(o.session.host ? '' : o.session.address)}" spellcheck="false"><button class="btn primary" ${S.task ? 'disabled' : ''}>${t('on.join')}</button></form></div>`;
+      <form class="row" data-form="join" style="flex-wrap:nowrap"><input class="field grow" id="join" placeholder="${t(o.settings.engine === 'fastermp' ? 'on.addressFmp' : 'on.address')}" value="${esc(o.session.host ? '' : o.session.address)}" spellcheck="false"><button class="btn primary" ${S.task ? 'disabled' : ''}>${t('on.join')}</button></form></div>`;
 }
 
 // "Héberger une partie": who may join on the left, how friends reach this PC on the right.
 function hostTab(o, st) {
+  const fmp = st.engine === 'fastermp';
+  const engines = [['fastermp', 'FasterMP'], ['solana', t('on.engine.solana')]].map(([v, l]) => `<button class="${st.engine === v ? 'on' : ''}" data-act="onSet" data-k="engine" data-v="${v}">${l}</button>`).join('');
   const seg = ['friends', 'public', 'private'].map(v => `<button class="${st.visibility === v ? 'on' : ''}" data-act="onSet" data-k="visibility" data-v="${v}">${t('on.vis.' + v)}</button>`).join('');
   const addresses = o.addresses.map(a => `<div class="addr"><code>${esc(a.address)}:${st.port}</code><span class="muted small">${esc(a.network)}</span></div>`).join('');
   const net = o.publicAddress ? `<div class="addr"><code>${esc(o.publicAddress)}:${st.port}</code><span class="muted small">${t(!o.internet ? 'on.public' : o.internet.mapped ? 'on.mapped' : 'on.notMapped')}</span></div>` : '';
+  // FasterMP's server opens its own way in: no address nor port to show, only the code for a friend without Solana.
+  const side = fmp ? `<div class="card form"><h3>${t('on.fmp.code')}</h3>
+      ${o.faster.code ? `<div class="addr"><code>connect ${esc(o.faster.code)}</code><button class="btn small" data-act="copyText" data-text="connect ${esc(o.faster.code)}">${t('on.copy')}</button></div>` : `<p class="muted small" style="margin:0">${t('on.fmp.noCode')}</p>`}
+      <p class="muted small" style="margin:0">${t('on.fmp.codeD')}</p>
+      <p class="muted small" style="margin:0">${t('on.fmp.credit')}</p>
+      <div><button class="btn small ghost" data-act="openFaster">${ICON.link}${t('on.fmp.source')}</button></div></div>`
+    : `<div class="card form"><h3>${t('on.myAddresses')}</h3>${net}${addresses}
+      <div class="row"><label class="muted small">${t('on.port')}</label><input class="field" id="on-port" data-on="1" inputmode="numeric" style="min-width:0;width:90px" value="${st.port}"><button class="btn small" data-act="internet">${t(o.internet ? 'on.internetClose' : 'on.internet')}</button></div></div>`;
   return `<div class="two">
     <div class="card form"><h3>${t('on.hostT')}</h3>
+      <div class="opt"><label>${t('on.engine')}</label><div class="seg">${engines}</div></div>
       <div class="opt"><label>${t('on.visibility')}</label><div class="seg">${seg}</div></div>
-      <div class="set" style="padding:0"><div class="t">${t('on.cheats')}</div>${sw(st.guestCheats, 'onSet', `data-k="guestCheats" data-v="${!st.guestCheats}"`)}</div>
+      ${fmp ? `<p class="muted small" style="margin:0">${t('on.fmp.d')}</p>` : `<div class="set" style="padding:0"><div class="t">${t('on.cheats')}</div>${sw(st.guestCheats, 'onSet', `data-k="guestCheats" data-v="${!st.guestCheats}"`)}</div>`}
       <button class="btn primary wide" data-act="host" ${S.task ? 'disabled' : ''}>${ICON.play}${t('on.host')}</button></div>
-    <div class="card form"><h3>${t('on.myAddresses')}</h3>${net}${addresses}
-      <div class="row"><label class="muted small">${t('on.port')}</label><input class="field" id="on-port" data-on="1" inputmode="numeric" style="min-width:0;width:90px" value="${st.port}"><button class="btn small" data-act="internet">${t(o.internet ? 'on.internetClose' : 'on.internet')}</button></div></div>
+    ${side}
   </div>`;
 }
 
 // "Mon joueur": how the others see this player, the same whether hosting or joining.
 function playerTab(o, st, name) {
+  const fmp = st.engine === 'fastermp';
+  const who = name ? `<div class="row">${avatar(S.account.user)}<b>${esc(name)}</b></div>` : `<label>${t('on.name')}<input class="field" id="on-name" data-on="1" maxlength="31" value="${esc(st.name)}"></label>`;
+  const remove = o.installed && !S.running ? `<div><button class="btn small ghost" data-act="onlineRemove">${ICON.trash}${t('on.remove')}</button></div>` : '';
+  // On FasterMP the look, the colour and the menus are its own, set in game.
+  if (fmp) return `<div class="two">
+    <div class="card form"><h3>${t('on.player')}</h3>${who}<p class="muted small" style="margin:0">${t('on.fmp.player')}</p></div>
+    <div class="card form"><h3>FasterMP</h3><p class="muted small" style="margin:0">${t('on.fmp.credit')}</p>
+      <div><button class="btn small ghost" data-act="openFaster">${ICON.link}${t('on.fmp.source')}</button></div>${remove}</div>
+  </div>`;
   return `<div class="two">
     <div class="card form"><h3>${t('on.player')}</h3>
-      ${name ? `<div class="row">${avatar(S.account.user)}<b>${esc(name)}</b></div>` : `<label>${t('on.name')}<input class="field" id="on-name" data-on="1" maxlength="31" value="${esc(st.name)}"></label>`}
+      ${who}
       <div class="opt"><label>${t('on.look')}</label><div class="chips">${MODELS.map(([k, l]) => `<button class="${k.toLowerCase() === st.character.toLowerCase() ? 'on' : ''}" data-act="onSet" data-k="character" data-v="${k}">${t(l)}</button>`).join('')}</div></div>
       <div class="opt"><label>${t('on.color')}</label><div class="swatches">${COLORS.map(c => `<button class="${c === st.color ? 'on' : ''}" style="background:#${c.slice(2, 8)}" data-act="onSet" data-k="color" data-v="${c}" aria-label="${c}"></button>`).join('')}</div></div></div>
     <div class="card form"><h3>${t('on.options')}</h3>
       <div class="set" style="padding:0"><div class="t">${t('on.vicemenu')}</div>${sw(st.viceMenu, 'onSet', `data-k="viceMenu" data-v="${!st.viceMenu}"`)}</div>
       ${S.account.user ? `<div class="set" style="padding:0"><div class="t">${t('on.share')}<div class="muted small">${t('on.shareText')}</div></div>${sw(st.shareSession, 'onSet', `data-k="shareSession" data-v="${!st.shareSession}"`)}</div>
       <div><button class="btn small ghost" data-act="sendLogs">${t('on.sendLogs')}</button></div>` : ''}
-      ${o.installed && !S.running ? `<div><button class="btn small ghost" data-act="onlineRemove">${ICON.trash}${t('on.remove')}</button></div>` : ''}</div>
+      ${remove}</div>
   </div>`;
 }
 
@@ -377,7 +396,7 @@ function friendsPage() {
   const rm = (f, label) => `<button class="btn small ${label ? '' : 'icon'}" data-act="${label ? 'friendRemove' : 'friendAskRemove'}" data-id="${f.id}" data-name="${esc(f.name)}" ${label ? '' : `title="${t('fr.remove')}" aria-label="${t('fr.remove')}"`}>${label || ICON.trash}</button>`;
   return `<div class="two">
     <div class="card"><h3>${t('fr.friends')} · ${friends.length}</h3>
-      ${friends.length ? `<div class="people" style="margin-top:8px">${friends.map(f => row(f, (f.server ? `<button class="btn small primary" data-act="joinFriend" data-address="${esc(f.server.address)}" data-name="${esc(f.name)}">${t('on.join')}</button>` : '') + rm(f))).join('')}</div>` : `<div class="empty">${t('fr.none')}</div>`}</div>
+      ${friends.length ? `<div class="people" style="margin-top:8px">${friends.map(f => row(f, (f.server ? `<button class="btn small primary" data-act="joinFriend" data-address="${esc(f.server.address)}" data-sixm="${esc(f.server.sixm || '')}" data-name="${esc(f.name)}">${t('on.join')}</button>` : '') + rm(f))).join('')}</div>` : `<div class="empty">${t('fr.none')}</div>`}</div>
     <div style="display:grid;gap:14px">
       <div class="card form"><h3>${t('fr.add')}</h3><form class="row" data-form="friendAdd" style="flex-wrap:nowrap"><input class="field grow" id="friend-name" maxlength="20" placeholder="${t('fr.addPh')}" spellcheck="false"><button class="btn primary">${ICON.plus}${t('fr.send')}</button></form></div>
       ${incoming.length ? `<div class="card"><h3>${t('fr.incoming')}</h3><div class="people" style="margin-top:8px">${incoming.map(f => row(f, `<button class="btn small primary" data-act="friendAccept" data-id="${f.id}">${t('fr.accept')}</button>` + rm(f, t('fr.refuse')))).join('')}</div></div>` : ''}
@@ -780,13 +799,20 @@ const ACTIONS = {
   friendAccept: d => act('friendAccept', { id: +d.id }),
   friendRemove: d => act('friendRemove', { id: +d.id }),
   friendAskRemove: async d => { if (await ask({ title: t('fr.removeT', d.name), text: '', ok: t('fr.remove') })) act('friendRemove', { id: +d.id }); },
-  joinFriend: d => ACTIONS.connect({ address: d.address, name: d.name }),
+  joinFriend: d => ACTIONS.connect({ address: d.address, name: d.name, sixm: d.sixm, listed: '1' }),
+  openFaster: () => call('openFaster').catch(e => toast(errorText(e), 'bad')),
+  copyText: d => navigator.clipboard.writeText(d.text).then(() => toast(t('on.copied'), 'ok')).catch(() => {}),
   // One multiplayer setting changed by a click: kept at once, with what is being typed beside it.
   onSet: d => act('onlineSave', { settings: onSet({ [d.k]: d.v === 'true' ? true : d.v === 'false' ? false : d.v }) }),
   host: () => act('host', { settings: onSet() }),
   // The connection is tried first: a game that cannot be reached is said before the game starts, not after.
   connect: async d => {
     const address = d.port ? `${d.address}:${d.port}` : d.address;
+    // A game on FasterMP: a listed one says so by its server's fingerprint; typed, an invite code, or whatever while FasterMP is the engine.
+    if (d.sixm || (!d.listed && (/^\s*sixm/i.test(address) || S.online.settings.engine === 'fastermp'))) {
+      if (await act('connect', { settings: onSet(), address, name: d.name || '', sixm: d.sixm || '', engine: 'fastermp' })) { page = 'online'; render(false); }
+      return;
+    }
     toast(t('on.testing'));
     const r = await call('connTest', { address }).catch(() => null);
     if (r && !r.ok && !await ask({ title: t('on.testFail'), text: t('on.test_' + r.why), ok: t('on.joinAnyway') })) return;
