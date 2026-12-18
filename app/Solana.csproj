@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Solana</AssemblyName>
     <RootNamespace>Solana</RootNamespace>
-    <Version>0.8.1</Version>
+    <Version>0.8.2</Version>
     <Product>Solana</Product>
     <Description>Launcher and multiplayer for the community PC ports</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -34,7 +34,7 @@
     <EmbeddedResource Include="wwwroot\**\*" LogicalName="www/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- Solana Cheat, the host's menu: a FasterMP resource written into the server Solana starts (FasterMp.WriteCheat). -->
+  <!-- Solana Cheat, a FasterMP resource written into the server Solana starts (FasterMp.WriteCheat). -->
   <ItemGroup>
     <EmbeddedResource Include="fastermp\**\*" LogicalName="fastermp/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>

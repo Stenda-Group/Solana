@@ -63,11 +63,14 @@ when you host, runs FasterMP's server on your PC for as long as the game lasts. 
   Solana types the invite code Solana shows into FasterMP's console (F9).
 - **Every public server, in Solana.** *Games › Public* is FasterMP's own public list, the one its F8 browser shows:
   players, mode, tags, and *Join*, which hands the choice to the game through the door FasterMP keeps for launchers.
-- **Solana Cheat, the host's menu.** On the server you host, you are its admin, and F7 (or F3 › Solana Cheat) opens
-  your menu: vehicles everyone sees, weapons, money, health, invincibility, police, teleport, time, weather, traffic.
-  It is a FasterMP resource that runs on your server, so what it does is real for every player. Money is the wallet
-  of FasterMP Online, the game mode Solana switches on for your server (one wallet: there is no separate bank). It
-  works on your own server only: the others are their owners', with their own economy and rules.
+- **Solana Cheat with friends.** On servers running this version of the Solana resource, press F7, type
+  `/solana` or choose F3 › Solana Cheat. Guests can request shared vehicles and the weapons the host offers them.
+  Admins keep the full menu, including money (the FasterMP Online wallet), health, teleport, time and weather.
+- **On other servers**, open Multiplayer › Solana Cheat in the launcher, find a vehicle or weapon, copy the command
+  and paste it into the game chat (T, Ctrl+V, Enter). The launcher shows the full catalogue offline. The server
+  decides which [commands](https://github.com/traidy2222/FasterMP/blob/main/docs/players/commands.md) it accepts.
+  By default `/car` allows one shared vehicle per player and `/weapon` is for admins. Wait three seconds between
+  requests of the same kind. Request weapons on foot in free roam.
 - **No port to open.** FasterMP's server asks the router, or is introduced to each player by FasterMP's own
   service; the games then talk straight to the host.
 - **Free roam, shared.** People, traffic, police and wanted level are the server's, the same for every player, up
@@ -81,6 +84,15 @@ when you host, runs FasterMP's server on your PC for as long as the game lasts. 
   on the PC.
 - **Something went wrong?** *Send my logs* sends Solana's logs to its team, so a failed game can be understood
   without exchanging files.
+
+### Hosting Solana Cheat
+
+Solana installs the menu each time it hosts. The generated resource is in
+`%LOCALAPPDATA%\Solana\fastermp\server\resources\solana` on the host's PC.
+Keep the standard `car` and `weapons` resources running for guests.
+The guest menu uses the player's own commands and reads the weapon choices from FasterMP's
+F3 list. The launcher leaves the host's [equipment policy](https://github.com/traidy2222/FasterMP/blob/main/docs/hosting/admin.md#optional-equipment)
+unchanged. Only the host can choose to share equipment with everyone. Changing the policy does not grant admin rights.
 
 ## Saves
 

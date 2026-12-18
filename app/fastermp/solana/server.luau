@@ -1,6 +1,5 @@
--- Solana Cheat, server side. What touches the shared world (cars everyone sees, weapons, money, time, weather) is
--- done here, for the server's admins only: Solana starts its server with the host's key among them. What concerns a
--- player alone (health, police, flying) is the client script's.
+-- Solana Cheat. Guests use the server's regular chat commands as themselves.
+-- Only admins get the world state and can request actions through solana:do.
 
 -- The weapons the weapons resource gives (its weapons.txt): the only ones FasterMP has checked.
 local ORDER = { "pistol", "rifle", "bat", "golf-club", "sledgehammer", "machete", "hunting-knife", "crowbar",
@@ -18,12 +17,22 @@ local function say(id, code, extra) net.emit(id, "solana:said", code, extra) end
 local function whole(n) return type(n) == "number" and n == math.floor(n) end
 
 local function state(src)
+	if not is_admin(src) then
+		local guest = { admin = false, cars = false, equipment = false }
+		for _, c in ipairs(commands()) do
+			if not c.restricted then
+				if c.name == "car" then guest.cars = true end
+				if c.name == "weapon" then guest.equipment = true end
+			end
+		end
+		return guest
+	end
 	local list = {}
 	for _, p in ipairs(players()) do table.insert(list, { id = p.id, name = p.name }) end
 	local w = world.get()
 	-- The money is FasterMP Online's wallet: nothing when that mode does not run here.
 	local cash, why = call("online", "balance", src)
-	return { admin = is_admin(src), me = src, players = list, weapons = ORDER, online = why == nil, wallet = cash,
+	return { admin = true, me = src, players = list, weapons = ORDER, online = why == nil, wallet = cash,
 		time = string.format("%02d:%02d", w.hour or 12, w.minute or 0), weather = w.weather }
 end
 
@@ -31,18 +40,23 @@ net.on("solana:open", function(src) net.emit(src, "solana:state", state(src)) en
 
 -- The weapons resource gives one weapon every three seconds to a player: the rest waits here.
 local waiting = {}
+on("player_left", function(p) waiting[p.id] = nil end)
 local function give(id, name)
 	waiting[id] = waiting[id] or {}
 	table.insert(waiting[id], name)
 end
 set_interval(3200, function()
 	for id, list in pairs(waiting) do
+		if not player(id) or not is_admin(id) then
+			waiting[id] = nil
+			continue
+		end
 		local name = table.remove(list, 1)
-		if name and player(id) then
+		if name then
 			give_weapon(id, name)
 			say(id, "weapon", name)
 		end
-		if #list == 0 or not player(id) then waiting[id] = nil end
+		if #list == 0 then waiting[id] = nil end
 	end
 end)
 

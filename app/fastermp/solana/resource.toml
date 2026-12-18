@@ -1,8 +1,7 @@
-# Solana Cheat: F7, /solana, or F3 then Solana Cheat. For the server's admins (the host). Written by Solana each time it
-# hosts: changes made here are replaced.
-description = "Solana Cheat: the host's menu (F7 or /solana)"
-version = "1.0"
+# Written again each time Solana hosts a game.
+description = "Solana Cheat (F7 or /solana) for admins and guests"
+version = "1.1"
 server_scripts = ["server.luau"]
 client_scripts = ["client.luau"]
 ui_page = "ui/index.html"
-files = ["ui/index.html", "ui/menu.css", "ui/menu.js", "ui/vehicles.js", "ui/lang.js"]
+files = ["ui/index.html", "ui/menu.css", "ui/menu.js", "ui/vehicles.js", "ui/labels.js", "ui/lang.js"]

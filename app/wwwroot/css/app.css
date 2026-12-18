@@ -328,6 +328,10 @@ button.fit { font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; 
 .swatches button.on { border-color: #fff; box-shadow: 0 0 0 2px rgba(255, 255, 255, .25); }
 .addr { display: flex; align-items: center; gap: 8px; font-size: 13px; user-select: text; }
 .addr code { font-family: "Cascadia Mono", Consolas, monospace; padding: 2px 8px; border-radius: 8px; background: rgba(0, 0, 0, .3); }
+#equipment-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 8px; max-height: min(52vh, 100vh - 426px); overflow-y: auto; }
+.equipment-row { display: flex; gap: 8px; align-items: center; padding: 10px 12px; background: var(--panel2); border-radius: 12px; }
+.equipment-row b, .equipment-row code { display: block; }
+.equipment-row code { user-select: text; }
 .news { display: grid; gap: 4px; }
 .news b { font-size: 14px; } .news span { color: var(--mute); font-size: 12.5px; }
 .empty { padding: 26px 12px; text-align: center; color: var(--mute); }

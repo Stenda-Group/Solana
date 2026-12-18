@@ -636,11 +636,12 @@ static class SelfTest
         string Res(string f) => File.Exists(Path.Combine(res, f)) ? File.ReadAllText(Path.Combine(res, f)) : "";
         var listed = System.Text.RegularExpressions.Regex.Matches(Res("resource.toml"), "\"([^\"]+)\"").Select(m => m.Groups[1].Value).Where(v => v.EndsWith(".luau") || v.StartsWith("ui/")).ToList();
         Check("fastermp: Solana Cheat is written into the server's resources in the host's language, every file it names there, and FasterMP Online is switched on once",
-            online && hostsOwn && listed.Count >= 7 && listed.All(v => Res(v).Length > 0) && Res("client.luau").Contains("local LANG = \"fr\"") && Res("ui/lang.js").Contains("\"fr\"")
+            online && hostsOwn && listed.Count >= 8 && listed.All(v => Res(v).Length > 0) && Res("ui/lang.js").Contains("\"fr\"")
+            && listed.Contains("ui/labels.js") && Res("ui/labels.js").Contains("SOLANA_WEAPONS") && Res("ui/index.html").Contains("\"labels.js\"")
             && !Directory.EnumerateFiles(res, "*", SearchOption.AllDirectories).Any(p => File.ReadAllText(p).Contains("{{LANG}}")) && Res("ui/vehicles.js").Contains("Kerosene"),
             string.Join(" ", listed.Where(v => Res(v).Length == 0)));
         FasterMp.WriteCheat(FasterMp.ServerDir, "de");
-        Check("fastermp: a language Solana Cheat does not speak is English", Res("client.luau").Contains("local LANG = \"en\""));
+        Check("fastermp: a language Solana Cheat does not speak is English", Res("ui/lang.js").Contains("\"en\""));
         File.Delete(toml);  // the real server's trial (SOLANA_TEST_FASTER_SERVER) starts in this folder: as a host's first time
 
         var list = FasterMp.ReadList(Parse(JsonSerializer.Serialize(new

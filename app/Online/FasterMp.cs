@@ -210,10 +210,10 @@ static class FasterMp
     public static List<Listed> PublicServers() =>
         ReadList(JsonDocument.Parse(Catalog.Fetch(List + "/api/servers", 10, 4 * 1024 * 1024)).RootElement);
 
-    // ---------------------------------------------------------------- Solana Cheat, the host's menu
+    // ---------------------------------------------------------------- Solana Cheat
 
     // Its files are Solana's own (app/fastermp/solana, embedded in the exe), written into the server's resources at
-    // each start in the host's language: FasterMP sends them to every player, and only the server's admins open it.
+    // each start in the host's language. Guests get shortcuts to the server's own player commands.
     public static void WriteCheat(string serverDir, string language)
     {
         string lang = new[] { "fr", "en", "es", "it", "ru" }.Contains(language) ? language : "en";

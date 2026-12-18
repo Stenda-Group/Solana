@@ -17,10 +17,11 @@ sealed class MainWindow : Form
     static readonly Color Background = Color.FromArgb(11, 8, 22);
     static readonly Assembly Self = typeof(MainWindow).Assembly;
 
-    // MSBuild may write sub-folders with "\" in resource names: index them by "/" path.
+    // Share only the two catalogue scripts with the FasterMP menu. Keep the server files out of the web view.
     static readonly Dictionary<string, string> Resources = Self.GetManifestResourceNames()
-        .Where(n => n.StartsWith("www/") || n.StartsWith("www\\"))
-        .ToDictionary(n => n[4..].Replace('\\', '/'), n => n, StringComparer.OrdinalIgnoreCase);
+        .Select(n => (Name: n, Path: n.Replace('\\', '/')))
+        .Where(r => r.Path.StartsWith("www/") || r.Path is "fastermp/solana/ui/vehicles.js" or "fastermp/solana/ui/labels.js")
+        .ToDictionary(r => r.Path.StartsWith("www/") ? r.Path[4..] : r.Path, r => r.Name, StringComparer.OrdinalIgnoreCase);
 
     WebView2 _view = NewView();
     int _revivals;

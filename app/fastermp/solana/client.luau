@@ -1,36 +1,52 @@
--- Solana Cheat, in each player's game: F7, /solana, or F3 then Solana Cheat. The server says whether this player may use
--- it (its admins: the host); what concerns this player alone is done here, the rest is asked of the server.
-local LANG = "{{LANG}}"
+-- Solana Cheat: F7, /solana, or F3 then Solana Cheat. The server chooses the menu on every open.
 local KEY = "f7"
-local TEXT = {
-	title = { fr = "Solana Cheat (F7)", en = "Solana Cheat (F7)", es = "Solana Cheat (F7)", it = "Solana Cheat (F7)", ru = "Solana Cheat (F7)" },
-	refused = { fr = "Solana Cheat : réservé à l'hôte de la partie.", en = "Solana Cheat: for the game's host only.",
-		es = "Solana Cheat: solo para el anfitrión de la partida.", it = "Solana Cheat: solo per l'host della partita.",
-		ru = "Solana Cheat: только для хоста игры." },
-}
-local function text(k) return TEXT[k][LANG] or TEXT[k].en end
-
-local open = false
+local menu = nil
 local flags = { god = false, never = false, noclip = false }
 
 local function hide()
-	open = false
+	menu = nil
 	SendNUIMessage({ action = "solana:hide" })
 	SetNuiFocus(false, false)
 end
 
 local function ask() net.emit("solana:open") end
 
+-- Follow the weapons resource's own F3 list, including an empty list for a restricted player.
+local equipment = {}
+net.on("weapons:page", function(groups)
+	if type(groups) ~= "table" then return end
+	local names = {}
+	for _, kind in ipairs({ "rifles", "pistols", "melee", "thrown", "tools" }) do
+		if type(groups[kind]) ~= "table" then continue end
+		for _, name in ipairs(groups[kind]) do
+			if type(name) == "string" and #name <= 40 and name:match("^[a-z0-9_%-]+$") then
+				table.insert(names, name)
+			end
+		end
+	end
+	equipment = names
+	if menu and not menu.admin and menu.equipment then
+		menu.weapons = names
+		SendNUIMessage({ action = "solana:equipment", weapons = names })
+	end
+end)
+
 net.on("solana:state", function(s)
-	if type(s) ~= "table" then return end
-	if not s.admin then return ui.notify(text("refused"), 4000) end
-	s.flags = flags
-	if open then return SendNUIMessage({ action = "solana:state", state = s }) end
-	if type(IsNuiReady) == "function" and not IsNuiReady() then return end
-	SetNuiFocusKeepInput(false)
-	if not SetNuiFocus(true, true) then return end
-	open = true
-	SendNUIMessage({ action = "solana:show", state = s })
+	if type(s) ~= "table" or type(s.admin) ~= "boolean" then return end
+	if s.admin then
+		s.flags = flags
+	elseif s.equipment then
+		s.weapons = equipment
+		net.emit("weapons:list")
+	end
+	if not menu then
+		if type(IsNuiReady) == "function" and not IsNuiReady() then return end
+		SetNuiFocusKeepInput(false)
+		if not SetNuiFocus(true, true) then return end
+	end
+	local action = if menu then "solana:state" else "solana:show"
+	menu = s
+	SendNUIMessage({ action = action, state = s })
 end)
 
 net.on("solana:said", function(code, extra)
@@ -38,10 +54,22 @@ net.on("solana:said", function(code, extra)
 end)
 
 RegisterNUICallback("close", function(_, reply) reply({ ok = true }); hide() end)
-RegisterNUICallback("refresh", function(_, reply) reply({ ok = true }); ask() end)
+RegisterNUICallback("refresh", function(_, reply) reply({ ok = true }); if menu then ask() end end)
 RegisterNUICallback("act", function(d, reply)
-	if type(d) ~= "table" or type(d.id) ~= "string" then return reply({ ok = false }) end
+	if not menu or type(d) ~= "table" or type(d.id) ~= "string" then return reply({ ok = false }) end
 	local id, on = d.id, d.on == true
+	if not menu.admin then
+		-- As in FasterMP chat, execute on the client so the server checks the actual player.
+		local a = d.a
+		if id == "car" and menu.cars and type(a) == "string" and #a <= 16 and a:match("^%x+$") and not a:match("^0+$") then
+			execute("car " .. a)
+		elseif id == "weapon" and menu.equipment and type(a) == "string" and table.find(equipment, a) then
+			execute("weapon " .. a)
+		else
+			return reply({ ok = false, why = "refused" })
+		end
+		return reply({ ok = true, requested = true })
+	end
 	local ok, why = true, nil
 	if id == "heal" then
 		ok = health.set(100000)
@@ -81,7 +109,7 @@ end)
 
 local function publish()
 	if type(ui.page) ~= "function" then return end
-	ui.page({ title = "Solana Cheat", rows = { { id = "open", label = text("title"), admin = true } } })
+	ui.page({ title = "Solana Cheat", rows = { { id = "open", label = "Solana Cheat (F7)" } } })
 end
 on("resource_started", publish)
 on("menu_select", function(id) if id == "open" then ask() end end)
@@ -89,7 +117,7 @@ register_command("solana", function() ask() end, { help = "Solana Cheat (F7)" })
 
 local hasKey = type(input.has_key) == "function" and input.has_key(KEY)
 on("tick", function()
-	if open then
+	if menu then
 		if type(IsNuiFocused) == "function" and not IsNuiFocused() then hide() end
 		return
 	end

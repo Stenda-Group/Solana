@@ -59,7 +59,8 @@ let page = 'home';
 let scanning = true;
 let catalog = null;         // { families }, null while it loads
 let servers = null;         // the multiplayer games of the open tab, null while they are looked for
-let serverTab = 'public', onTab = 'games';  // onTab: Parties, Héberger une partie or Mon joueur
+let serverTab = 'public', onTab = 'games';
+let equipmentKind = 'vehicles', equipmentFilter = '', vehicleCategory = '';
 let authMode = 'login';     // the account form shown: login, register, forgot
 let muted = true;           // the trailer's sound
 let cfg = null;             // the selected port's settings and controls
@@ -299,9 +300,36 @@ function onlinePage() {
   }
   const st = o.settings, live = o.session.active, name = S.account.user?.name;
   const banner = live ? `<div class="card row" style="margin-bottom:14px;border-color:rgba(79,227,164,.45)"><span class="pill live">${t('pill.game')}</span><b class="grow">${t(o.session.host ? 'on.live.fmpHost' : 'on.live.fmpJoin')}</b>${o.session.host ? `<span class="muted small">${o.listed ? t('on.listed') : st.visibility === 'private' ? '' : t('on.notListed')}</span>` : ''}</div>` : '';
-  const tabs = [['games', ICON.online, 'on.servers'], ['host', ICON.play, 'on.hostT'], ['player', ICON.user, 'on.player']]
+  const tabs = [['games', ICON.online, 'on.servers'], ['host', ICON.play, 'on.hostT'], ['player', ICON.user, 'on.player'], ['cheat', ICON.controls, 'on.cheatTab']]
     .map(([k, i, l]) => `<button class="${onTab === k ? 'on' : ''}" data-act="onTab" data-tab="${k}">${i || ''}${t(l)}</button>`).join('');
-  return `${banner}<div class="ptabs">${tabs}</div><div class="rise">${onTab === 'host' ? hostTab(o, st) : onTab === 'player' ? playerTab(o, st, name) : gamesTab(o)}</div>`;
+  const content = onTab === 'host' ? hostTab(o, st) : onTab === 'player' ? playerTab(o, st, name) : onTab === 'cheat' ? cheatTab() : gamesTab(o);
+  return `${banner}<div class="ptabs">${tabs}</div><div class="rise">${content}</div>`;
+}
+
+// On servers without the Solana resource the player can still use the host's chat commands.
+const equipmentLabel = labels => labels?.[Object.keys(LANGUAGES).indexOf(language())];
+function equipmentRows() {
+  const q = equipmentFilter.trim().toLowerCase();
+  const items = equipmentKind === 'vehicles'
+    ? window.SOLANA_VEHICLES.filter(([c]) => !vehicleCategory || c === vehicleCategory)
+        .map(([, model, hash]) => [model.replace(/\b[a-z]/g, c => c.toUpperCase()), '/car ' + hash])
+    : Object.entries(window.SOLANA_WEAPONS).map(([id, labels]) => [equipmentLabel(labels) || id, '/weapon ' + id]);
+  return items.filter(([name, cmd]) => (name + ' ' + cmd).toLowerCase().includes(q))
+    .map(([name, cmd]) => `<div class="equipment-row"><div class="grow"><b class="ellipsis" title="${esc(name)}">${esc(name)}</b><code class="mono muted">${esc(cmd)}</code></div>
+      <button class="btn small" data-act="copyText" data-text="${esc(cmd)}" aria-label="${t('on.copy')} · ${esc(name)}">${t('on.copy')}</button></div>`).join('')
+    || `<p class="muted">${t('on.noEquipment')}</p>`;
+}
+
+function cheatTab() {
+  const choices = ['vehicles', 'weapons'].map(k => `<button class="${equipmentKind === k ? 'on' : ''}" data-act="equipmentKind" data-kind="${k}">${t('on.' + k)}</button>`).join('');
+  const categories = [...new Set(window.SOLANA_VEHICLES.map(([c]) => c))];
+  const select = equipmentKind === 'vehicles' ? `<select class="field" id="vehicle-category" aria-label="${t('on.categories')}"><option value="">${t('on.categories')}</option>
+    ${categories.map(c => `<option value="${esc(c)}" ${vehicleCategory === c ? 'selected' : ''}>${esc(equipmentLabel(window.SOLANA_CATEGORIES[c]) || c)}</option>`).join('')}</select>` : '';
+  return `<div class="card form">
+    <p style="margin:0">${t('on.cheatHelp')}</p>
+    <div class="row"><div class="seg">${choices}</div>${select}<input type="search" class="field grow" id="equipment-search" placeholder="${t('on.findEquipment')}" value="${esc(equipmentFilter)}" spellcheck="false"></div>
+    <div id="equipment-list">${equipmentRows()}</div>
+  </div>`;
 }
 
 // "Parties": the games one can join, from Solana's lists or by what the host gave (an invite code, an address).
@@ -776,7 +804,11 @@ const ACTIONS = {
   friendAskRemove: async d => { if (await ask({ title: t('fr.removeT', d.name), text: '', ok: t('fr.remove') })) act('friendRemove', { id: +d.id }); },
   joinFriend: d => ACTIONS.connect({ address: d.address, name: d.name, sixm: d.sixm }),
   openFaster: () => call('openFaster').catch(e => toast(errorText(e), 'bad')),
-  copyText: d => navigator.clipboard.writeText(d.text).then(() => toast(t('on.copied'), 'ok')).catch(() => {}),
+  copyText: async d => {
+    try { await navigator.clipboard.writeText(d.text); toast(t('on.copied'), 'ok'); }
+    catch { toast(t('on.copyFailed'), 'bad'); }
+  },
+  equipmentKind: d => { equipmentKind = d.kind; equipmentFilter = ''; render(false); },
   // One multiplayer setting changed by a click: kept at once, with what is being typed beside it.
   onSet: d => act('onlineSave', { settings: onSet({ [d.k]: d.v === 'true' ? true : d.v === 'false' ? false : d.v }) }),
   host: () => act('host', { settings: onSet() }),
@@ -892,6 +924,7 @@ document.addEventListener('click', e => {
 document.addEventListener('submit', e => { e.preventDefault(); FORMS[e.target.dataset.form]?.(); });
 document.addEventListener('change', async e => {
   const el = e.target;
+  if (el.id === 'vehicle-category') { vehicleCategory = el.value; $('#equipment-list').innerHTML = equipmentRows(); return; }
   // Another port: its own settings, and a tab it does not have gives way to the general one.
   if (el.id === 'portpick') { await act('select', { folder: el.value }); cfg = saves = mods = null; go(subOf(S.port).includes(page) ? page : 'settings'); checkQuietly(); return; }
   if (el.dataset.on) { await act('onlineSave', { settings: onSet() }); return; }
@@ -904,6 +937,7 @@ document.addEventListener('change', async e => {
   }
 });
 document.addEventListener('input', e => {
+  if (e.target.id === 'equipment-search') { equipmentFilter = e.target.value; $('#equipment-list').innerHTML = equipmentRows(); return; }
   if (e.target.id !== 'search') return;
   filter = e.target.value;
   $('#setlist').innerHTML = settingRows();
