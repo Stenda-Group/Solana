@@ -42,8 +42,7 @@ static class SelfTest
             Check("discord card: chapter and hero", Presence.Details("fr", Presence.ChapterOf("(Auto) Moses"), "jason") == "Chapitre II - Joue avec Jason"
                 && Presence.Details("en", null, "lucia") == "Playing as Lucia" && Presence.Details("fr", Presence.ChapterOf("Unknown"), null) == "Mode histoire"
                 && Presence.ChapterOf("The End of the Road") == "V" && Presence.ChapterOf("Конец пути") == "V"
-                && Presence.Multiplayer("fr", 2) == "Multijoueur - 2 joueurs" && Presence.Multiplayer("fr", 1) == "Multijoueur - 1 joueur");
-            Check("session log: addresses masked", SessionLog.Mask("E 1 partner arrived from 86.247.12.3:27350, v1.2.3") == "E 1 partner arrived from x.x.x.x:27350, v1.2.3");
+                && Presence.Multiplayer("fr") == "Multijoueur" && Presence.Multiplayer("ru") == "Мультиплеер");
             OwnUpdate(root);
             Health(root);
             Faster(root);
@@ -250,96 +249,25 @@ static class SelfTest
             $"{Read(broken, "vodka.exe")} {Read(broken, @"shader-replace\new.bin")} {Read(broken, @"zz\last.bin")}");
     }
 
-    // The multiplayer mod in a port's folder: put in, set aside for a solo game, put back, taken out; a file it
-    // shares with other mods is never deleted.
+    // What Solana itself puts into a port's mods folder: the Discord card's plugin, and the sweep of its old mod.
     static void Multiplayer(PortInfo port, string root)
     {
-        // The connection test: a STUN answer read, then a fake host on this PC that answers QUERY as a hosting plugin does.
-        var stunAsk = new byte[20];
-        stunAsk[1] = 1;
-        new byte[] { 0x21, 0x12, 0xA4, 0x42, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9, 9 }.CopyTo(stunAsk, 4);
-        var stunAnswer = new byte[32];
-        stunAnswer[0] = 1; stunAnswer[1] = 1; stunAnswer[3] = 12;
-        stunAsk.AsSpan(4).CopyTo(stunAnswer.AsSpan(4));
-        new byte[] { 0, 0x20, 0, 8, 0, 1, (5678 >> 8) ^ 0x21, (5678 & 255) ^ 0x12, 1 ^ 0x21, 2 ^ 0x12, 3 ^ 0xA4, 4 ^ 0x42 }.CopyTo(stunAnswer, 20);
-        Check("connection test: the public address is read from a STUN answer, and only from the one asked",
-            ConnectionTest.ParseStun(stunAnswer, stunAsk) == "1.2.3.4:5678" && ConnectionTest.ParseStun(stunAnswer, new byte[20]) == null);
-        using (var fakeHost = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
-        {
-            int hostPort = ((System.Net.IPEndPoint)fakeHost.Client.LocalEndPoint!).Port;
-            var answering = Task.Run(() =>
-            {
-                System.Net.IPEndPoint? from = null;
-                var q = fakeHost.Receive(ref from);
-                var info = new byte[8 + Protocol.NameMax + 3];
-                q.AsSpan(0, 8).CopyTo(info);
-                info[5] = Protocol.Info;
-                System.Text.Encoding.UTF8.GetBytes("Hôte").CopyTo(info, 8);
-                info[8 + Protocol.NameMax] = 1; info[9 + Protocol.NameMax] = 2;
-                fakeHost.Send(info, info.Length, from);
-            });
-            var found = ConnectionTest.Run("127.0.0.1", hostPort, "", _ => { });
-            answering.Wait(2000);
-            var lost = ConnectionTest.Run("127.0.0.1", hostPort, "", _ => { });
-            Check("connection test: a host that answers is found, a silent one is said", found.Ok && found.Name == "Hôte" && !lost.Ok && lost.Why == "no_answer", $"{found} {lost}");
-        }
-        // The relay through a real Cloudflare quick tunnel (fetches cloudflared, a minute): only when asked.
-        if (Environment.GetEnvironmentVariable("SOLANA_RELAY_TEST") == "1")
-            using (var fakeHost = new System.Net.Sockets.UdpClient(new System.Net.IPEndPoint(System.Net.IPAddress.Loopback, 0)))
-            {
-                int hostPort = ((System.Net.IPEndPoint)fakeHost.Client.LocalEndPoint!).Port;
-                using var stop = new CancellationTokenSource();
-                _ = Task.Run(async () =>
-                {
-                    while (!stop.IsCancellationRequested)
-                    {
-                        var r = await fakeHost.ReceiveAsync(stop.Token);
-                        var info = new byte[8 + Protocol.NameMax + 3];
-                        r.Buffer.AsSpan(0, 8).CopyTo(info);
-                        info[5] = Protocol.Info;
-                        System.Text.Encoding.UTF8.GetBytes("Relais").CopyTo(info, 8);
-                        info[8 + Protocol.NameMax] = 1; info[9 + Protocol.NameMax] = 2;
-                        await fakeHost.SendAsync(info, r.RemoteEndPoint, stop.Token);
-                    }
-                });
-                var log = new List<string>();
-                using var host = new HostRelay(hostPort, l => { lock (log) log.Add(l); });
-                for (int i = 0; i < 240 && host.Url == null; i++) Thread.Sleep(500);
-                ConnectionTest.Result? through = null;
-                if (host.Url != null)
-                    for (int i = 0; i < 18 && through?.Ok != true; i++)  // a new quick tunnel can take a minute to answer everywhere
-                    {
-                        try { using var guest = new GuestRelay(host.Url, l => { lock (log) log.Add(l); }); through = ConnectionTest.Run("127.0.0.1", guest.Port, "", _ => { }); }
-                        catch (Exception e) { lock (log) log.Add(e.GetType().Name + ": " + e.Message); Thread.Sleep(5000); }
-                    }
-                stop.Cancel();
-                Check("relay: a host is reached through a Cloudflare quick tunnel", through?.Ok == true && through.Name == "Relais", $"{host.Url} {through} | {string.Join(" | ", log)}");
-            }
         string mods = Ports.ModsDir(port);
-        var s = new OnlineSettings { Host = false, Address = "26.1.2.3", JoinPort = 27351, Character = "0x6B13B6B43F959856", ViceMenu = false };
+        if (Directory.Exists(mods)) Directory.Delete(mods, recursive: true);  // what the tests before left there
         Directory.CreateDirectory(mods);
-        File.WriteAllText(Path.Combine(mods, "ViceMenu.asi"), "the user's own");
-        File.WriteAllText(Path.Combine(mods, "LeonidaOnline.asi"), "the mod's first name");
-        OnlineMod.Install(port, s, "Éloïse", "fr");
-        Check("online: the mod's first name is taken out of the port", !File.Exists(Path.Combine(mods, "LeonidaOnline.asi")));
-        string ini = File.ReadAllText(Path.Combine(mods, "SolanaOnline.ini"), System.Text.Encoding.Unicode);
-        Check("online: the mod and its settings are put in the port", OnlineMod.Installed(port) && File.Exists(Path.Combine(mods, "ViceHook.dll"))
-            && ini.Contains("name=Éloïse") && ini.Contains("mode=join") && ini.Contains("address=26.1.2.3") && ini.Contains("port=27351") && ini.Contains("language=fr"), ini);
-        Check("online: ViceMenu switched off is set aside, not deleted", !File.Exists(Path.Combine(mods, "ViceMenu.asi")) && File.ReadAllText(Path.Combine(mods, "ViceMenu.asi.off")) == "the user's own");
-        OnlineMod.Rest(port);
-        Check("online: a solo game sets the plugin aside and keeps ViceHook", !OnlineMod.Installed(port) && File.Exists(Path.Combine(mods, "SolanaOnline.asi.off")) && File.Exists(Path.Combine(mods, "ViceHook.dll")));
-        s.ViceMenu = true;
-        File.WriteAllText(Path.Combine(mods, "SolanaOnline.net"), "public=88.1.2.3:27350\npartner=1\n");
-        OnlineMod.WritePeer(port, "90.4.5.6:31000");
-        Check("online: the game's public address is read, the address of who asks to join is left for it",
-            OnlineMod.ReadNet(port) == ("88.1.2.3:27350", true) && File.ReadAllText(Path.Combine(mods, "SolanaOnline.peer")).Trim() == "90.4.5.6:31000"
-            && OnlineMod.ParseNet("public=\npartner=0\n") == ("", false) && OnlineMod.ParseNet("public=evil;rm\n").address == "");
-        OnlineMod.Install(port, s, "A\nB", "en");
-        Check("online: a new game starts without the last one's addresses", !File.Exists(Path.Combine(mods, "SolanaOnline.net")) && !File.Exists(Path.Combine(mods, "SolanaOnline.peer")));
-        Check("online: a multiplayer game puts it back, with one name line", OnlineMod.Installed(port) && !File.Exists(Path.Combine(mods, "SolanaOnline.asi.off")) && File.Exists(Path.Combine(mods, "ViceMenu.asi"))
-            && File.ReadAllText(Path.Combine(mods, "SolanaOnline.ini"), System.Text.Encoding.Unicode).Contains("name=AB\r\n"));
-        OnlineMod.Uninstall(port);
-        Check("online: taking the mod out leaves ViceHook and ViceMenu", !OnlineMod.Installed(port) && !File.Exists(Path.Combine(mods, "SolanaOnline.ini")) && File.Exists(Path.Combine(mods, "ViceHook.dll")) && File.Exists(Path.Combine(mods, "ViceMenu.asi")));
+        foreach (var f in new[] { "SolanaOnline.asi.off", "SolanaOnline.ini", "LeonidaOnline.asi", "Solana.log", "ViceMenu.asi.off", "other.dll" }) File.WriteAllText(Path.Combine(mods, f), "x");
+        OnlineMod.Sweep(port);
+        Check("online: the mod of Solana's first versions is swept out of the port, and nothing else",
+            string.Join(' ', Directory.GetFiles(mods).Select(Path.GetFileName).Order()) == "other.dll ViceMenu.asi.off", string.Join(' ', Directory.GetFiles(mods).Select(Path.GetFileName)));
+        OnlineMod.PresenceMod(port, true);
+        bool put = File.Exists(Path.Combine(mods, "SolanaPresence.asi")) && File.Exists(Path.Combine(mods, "ViceHook.dll"));
+        OnlineMod.PresenceMod(port, false);
+        bool aside = File.Exists(Path.Combine(mods, "SolanaPresence.asi.off")) && File.Exists(Path.Combine(mods, "ViceHook.dll.off")) && !File.Exists(Path.Combine(mods, "ViceHook.dll"));
+        File.Move(Path.Combine(mods, "ViceMenu.asi.off"), Path.Combine(mods, "ViceMenu.asi"));
+        OnlineMod.PresenceMod(port, true);
+        OnlineMod.PresenceMod(port, false);
+        Check("discord card: its plugin comes with ViceHook, and ViceHook steps aside with it unless another .asi needs it",
+            put && aside && File.Exists(Path.Combine(mods, "ViceHook.dll")) && !File.Exists(Path.Combine(mods, "ViceHook.dll.off")) && !File.Exists(Path.Combine(mods, "SolanaPresence.asi")), $"{put} {aside}");
         Check("session: a token is kept unreadable and comes back", Api.Unprotect(Api.Protect("abc123")) == "abc123" && !Api.Protect("abc123").Contains("abc123") && Api.Unprotect("not base64") == "");
         Directory.Delete(mods, recursive: true);
     }
@@ -632,7 +560,7 @@ static class SelfTest
             foreach (var (file, text) in files) { Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(dir, file))!); File.WriteAllText(Path.Combine(dir, file), text); }
             return dir;
         }
-        var port = Ports.Inspect(Make("vodka", ("vodka.exe", "x"), (@"mods\SolanaOnline.asi", "ours"), (@"mods\other.dll", "theirs")))!;
+        var port = Ports.Inspect(Make("vodka", ("vodka.exe", "x"), (@"mods\Ours.asi", "ours"), (@"mods\other.dll", "theirs")))!;
         string mods = Ports.ModsDir(port);
         string Mod(string f) => File.Exists(Path.Combine(mods, f)) ? File.ReadAllText(Path.Combine(mods, f)) : "";
         var first = new FasterMp.Package("p11.200", Make("pkg1", ("sixm.dll", "client 200"), ("sixm_host.dll", "host 200"), ("LICENSE.txt", "GPL")), null);
@@ -649,7 +577,7 @@ static class SelfTest
         bool newer = Mod("sixm.dll") == "client 201" && Mod("sixm_host.dll") == "host 201" && !File.Exists(Path.Combine(mods, "sixm.dll.off")) && !File.Exists(Path.Combine(mods, "sixm_host.dll.off"));
         FasterMp.Uninstall(port);
         Check("fastermp: its two files go into the port, step aside for a solo game, keep the mod's own update until a newer release, and leave other mods alone",
-            none && put && keptOwn && aside && newer && !FasterMp.Installed(port) && Mod("other.dll") == "theirs" && Mod("SolanaOnline.asi") == "ours"
+            none && put && keptOwn && aside && newer && !FasterMp.Installed(port) && Mod("other.dll") == "theirs" && Mod("Ours.asi") == "ours"
             && Directory.GetFiles(mods).Length == 2, $"{none} {put} {keptOwn} {aside} {newer} | {string.Join(", ", Directory.GetFiles(mods).Select(Path.GetFileName))}");
 
         string former = FasterMp.DataDir;

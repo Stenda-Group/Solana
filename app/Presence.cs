@@ -122,13 +122,9 @@ sealed class Presence
             : who.Length > 0 ? who : story;
     }
 
-    public static string Multiplayer(string language, int players) => language switch
+    public static string Multiplayer(string language) => language switch
     {
-        "en" => $"Multiplayer - {players} player{(players > 1 ? "s" : "")}",
-        "es" => $"Multijugador - {players} jugador{(players > 1 ? "es" : "")}",
-        "it" => $"Multigiocatore - {players} giocator{(players > 1 ? "i" : "e")}",
-        "ru" => $"Мультиплеер - {players} {(players > 1 ? "игрока" : "игрок")}",  // 2 to 4: игрока
-        _ => $"Multijoueur - {players} joueur{(players > 1 ? "s" : "")}",
+        "en" => "Multiplayer", "es" => "Multijugador", "it" => "Multigiocatore", "ru" => "Мультиплеер", _ => "Multijoueur",
     };
 
     public const string Launcher = "Launcher Solana";

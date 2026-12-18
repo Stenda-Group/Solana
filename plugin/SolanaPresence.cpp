@@ -11,7 +11,7 @@
 namespace {
 
 // The heroes' models (checked in game on 11/12/2026): player_story000_01 is Jason, player_story000_00 Lucia.
-// 64-bit model keys: natives.h types GET_ENTITY_MODEL as 32-bit, which cuts them (as in SolanaOnline.cpp's modelOf).
+// 64-bit model keys: natives.h types GET_ENTITY_MODEL as 32-bit, which cuts them.
 constexpr uint64_t JASON = 0xFBF1DAE41545B75Dull, LUCIA = 0x6B13B6B43F959856ull;
 
 std::wstring g_file;

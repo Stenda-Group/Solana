@@ -130,14 +130,11 @@ sealed partial class Bridge
                     _s.Save();
                     return State();
                 case "play":
-                    // A solo game: the multiplayer plugin steps aside first.
-                    if (Selected() is { } solo && OnlineMod.Installed(solo) && !Running()) OnlineMod.Rest(solo);
+                    // A solo game: FasterMP steps aside first, and its server stops.
                     if (Selected() is { } alone && !Running()) { FasterMp.Rest(alone); FasterMp.StopServer(); FasterMp.Orphans(); }
                     _hosting = false;
                     _session = false;
-                    (_faster, _fasterKey) = (false, "");
-                    _hostRelay?.Dispose();
-                    _hostRelay = null;
+                    _fasterKey = "";
                     Play();
                     return State();
                 case "config":
@@ -609,7 +606,8 @@ sealed partial class Bridge
         lock (_lock) _crash = null;
         Activity.Note("game.start", new { port = port.Kind, version = port.Version, coop, settings = prefs });
         if (!coop) SyncSaves(port, profile, pull: true);
-        try { OnlineMod.PresenceMod(port, prefs.Mods && _s.DiscordPresence); }
+        // The hero only shows on a solo game's card: a multiplayer game goes without the plugin that reads it.
+        try { OnlineMod.Sweep(port); OnlineMod.PresenceMod(port, prefs.Mods && _s.DiscordPresence && !coop); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log("Discord card: " + e.Message); }  // the game starts anyway
         lock (_lock) _played = (port, Ports.TitleDir(coop ? Game.CoopDir(port) : Ports.DataDir(port, profile)), DateTime.UtcNow);
         _presenceTimer ??= new System.Threading.Timer(_ => PresenceTick(), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5));
@@ -650,8 +648,7 @@ sealed partial class Bridge
             if (on && played is { } p && Running())
             {
                 long start = new DateTimeOffset(p.start).ToUnixTimeSeconds();
-                // A multiplayer game: the players there, the plugin saying whether the partner is (one seat for now).
-                card = together ? new(Presence.Multiplayer(language, OnlineMod.ReadNet(p.port).partner ? 2 : 1), Presence.Launcher, start)
+                card = together ? new(Presence.Multiplayer(language), Presence.Launcher, start)
                     : new(Presence.Details(language, Presence.Chapter(p.title), Presence.Hero(p.port, p.start)), Presence.State(p.port), start);
             }
             if (_presence.Show(card)) Log($"Discord: {card!.Details} · {card.State}");
