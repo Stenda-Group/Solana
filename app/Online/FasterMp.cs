@@ -186,7 +186,27 @@ static class FasterMp
                 StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
             };
             var last = new List<string>();
-            void Line(string? text) { if (string.IsNullOrWhiteSpace(text)) return; lock (last) { last.Add(text); if (last.Count > 6) last.RemoveAt(0); } log("server: " + Activity.Clean(text)); }
+            void Line(string? text) { if (string.IsNullOrWhiteSpace(text) || text.StartsWith("wrote ")) return; lock (last) { last.Add(text); if (last.Count > 6) last.RemoveAt(0); } log("server: " + Activity.Clean(text)); }
+            // "init" writes what a server started with flags alone goes without: its default resources (the chat),
+            // and brings them up to the release. It keeps what is there. A server that cannot is started all the same.
+            using (var init = Process.Start(new ProcessStartInfo(own, "init")
+            {
+                WorkingDirectory = dir, UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+                StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8,
+            }))
+            {
+                if (init != null)
+                {
+                    init.StandardInput.Close();
+                    init.OutputDataReceived += (_, e) => Line(e.Data);
+                    init.ErrorDataReceived += (_, e) => Line(e.Data);
+                    init.BeginOutputReadLine();
+                    init.BeginErrorReadLine();
+                    if (!init.WaitForExit(20_000)) { try { init.Kill(true); } catch (InvalidOperationException) { } log("server: init did not end"); }
+                    else init.WaitForExit();
+                }
+            }
             var p = Process.Start(info) ?? throw new AppError("fmp_server");
             p.OutputDataReceived += (_, e) => Line(e.Data);
             p.ErrorDataReceived += (_, e) => Line(e.Data);

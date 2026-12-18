@@ -47,6 +47,7 @@ static class SelfTest
             OwnUpdate(root);
             Health(root);
             Faster(root);
+            if (int.TryParse(Environment.GetEnvironmentVariable("SOLANA_TEST_FASTER_SERVER"), out int serve)) RealServer(serve);
             if (real != null) SavesOn(real, root);
             if (real != null && int.TryParse(Environment.GetEnvironmentVariable("SOLANA_TEST_SHADERS"), out int seconds)) RealShaders(real, seconds);
             if (Environment.GetEnvironmentVariable("SOLANA_TEST_NET") == "1") Network(root);
@@ -680,6 +681,20 @@ static class SelfTest
             gone == "fmp_server" && stopped && key == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad" && serving && !FasterMp.Serving,
             $"{gone} {stopped} {serving} | {string.Join(" / ", said.Take(3))}");
         File.Delete(cert);
+    }
+
+    // Opt-in (SOLANA_TEST_FASTER_SERVER=<seconds>): FasterMP's real server, fetched, started as for a hosted game in
+    // the test's own folder (a certificate of its own, thrown away), left up for that long, then stopped.
+    static void RealServer(int seconds)
+    {
+        var package = FasterMp.Fetch(server: true, _ => { });
+        var lines = new List<string>();
+        string? key = null, why = Code(() => key = FasterMp.StartServer(package.Server!, "Solana test", l => { lock (lines) lines.Add(l); }));
+        Thread.Sleep(seconds * 1000);
+        bool alive = FasterMp.Serving;
+        FasterMp.StopServer();
+        lock (lines) Check($"real: FasterMP {package.Tag}'s server starts, gives its certificate and stays up ({seconds} s)", alive && FasterMp.IsFingerprint(key) && !FasterMp.Serving,
+            $"{why} {(key == null ? "" : FasterMp.Code(key))}\n      " + string.Join("\n      ", lines.TakeLast(22)));
     }
 
     // Shaders prepared ahead, this PC's checks, a crash's cause.
