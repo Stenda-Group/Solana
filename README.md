@@ -39,13 +39,13 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
 
 | Port | In short | Multiplayer |
 |---|---|---|
-| [LarpCity](https://github.com/larpcity/larp) | The most followed port, a full package | ✅ |
+| [LarpCity](https://git.larpcity.xyz/larpcity/larp) | The most followed port, a full package | ✅ |
 | [VODKA](https://github.com/skuza-oss/vodka) | Focused on frame rate: NVIDIA RTX, AMD Radeon experimental | ✅ |
 | [Clancy](https://github.com/ka1qux/clancy-larp) | NVIDIA, AMD and Intel, with its own launcher | ✅ new |
 | [Funk Larp](https://github.com/funkyraptorzz/funk-larp) | Tuned on a GeForce RTX | ✅ new |
-| [larp-amd](https://github.com/iceboerg00/larp-amd) | For AMD Radeon RX 6000 and newer, with its own launcher | ✅ new |
+| [Darner](https://git.gtahub.st/TrustNo1/Darner) | A single program built for smoothness, needs a card with ray tracing | not yet |
+| [Jaxe](https://github.com/JaxeMaster/Jaxe) | Tuned for AMD Radeon RX 6000 and newer, with its own launcher | not yet |
 | [BaysideVI](https://github.com/Micuks/BaysideVI) | VODKA with fixes for the AMD Radeon RX 9000 | ✅ new |
-| [VIctory Bogdy](https://github.com/ByBogdy/victory-bogdy) | Made for AMD Radeon cards | ✅ new |
 
 Solana tells you, for each port, whether it works with your card. *New*: multiplayer has just been opened on
 these ports and is still being tried out.

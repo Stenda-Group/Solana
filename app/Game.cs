@@ -25,8 +25,11 @@ static class Game
             // What its author tells people to double-click, in its own window: the port asks and reports there.
             string entry = Path.Combine(port.Folder, port.Def.Entry!);
             if (!File.Exists(entry)) throw new AppError("no_launcher", port.Def.Entry!);
+            // Darner is told where the game is this way (its setup guide); the others ask in their own launcher.
+            var given = new Dictionary<string, string>();
+            if (port.Def.Id == "darner" && prefs.GameDir.Length > 0) given["DARNER_GAME_DIR"] = prefs.GameDir;
             return entry.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                ? new LaunchPlan(entry, "", port.Folder, new(), port.Def.Entry!) { Window = true }
+                ? new LaunchPlan(entry, "", port.Folder, given, port.Def.Entry!) { Window = true }
                 : new LaunchPlan(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/c \"\"{entry}\"\"", port.Folder, new(), port.Def.Entry!) { Window = true };
         }
         if (port.Script)
@@ -115,6 +118,7 @@ static class Game
         {
             log("> " + plan.Display);
             var shown = new Process { StartInfo = new ProcessStartInfo(plan.File, plan.Arguments) { WorkingDirectory = plan.WorkingDirectory, UseShellExecute = false }, EnableRaisingEvents = true };
+            foreach (var (k, v) in plan.Env) shown.StartInfo.Environment[k] = v;
             shown.Exited += (_, _) => { int code = -1; try { code = shown.ExitCode; } catch { } done(code); };
             if (!shown.Start()) throw new AppError("no_launcher");
             return shown;

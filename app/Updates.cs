@@ -14,7 +14,7 @@ sealed record Release(string Tag, Uri Page, Uri Archive, string Digest, long Siz
 
 static class ReleaseFeed
 {
-    public const string ReleasesPage = "https://github.com/larpcity/larp/releases";
+    public const string ReleasesPage = "https://git.larpcity.xyz/larpcity/larp/releases";
     const long MaxArchive = 512L * 1024 * 1024;
     static readonly HttpClient Http = Client();
 
@@ -29,8 +29,8 @@ static class ReleaseFeed
 
     public static async Task<Release> LatestAsync(string variant)
     {
-        // The same question as the catalog's, so the same kept answer: GitHub counts every one of them.
-        var root = await Task.Run(() => Catalog.Api("larpcity/larp/releases/latest"));
+        // The same question as the catalog's, so the same kept answer.
+        var (root, source) = await Task.Run(() => Catalog.Feed(Ports.DefById("larpcity"), latest: true));
         string? tag = root.GetProperty("tag_name").GetString();
         if (!IsStableTag(tag) || root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean())
             throw new AppError("update_feed", "not a stable release");
@@ -41,13 +41,11 @@ static class ReleaseFeed
             bool ours = variant == "amd" ? name == $"larp-{tag}-amd-windows-amd-UPDATE.zip"
                 : name == $"larp-{tag}-windows-UPDATE.zip" || name == $"larp-{tag}-windows-nvidia-UPDATE.zip";
             if (!ours) continue;
-            string expected = $"{ReleasesPage}/download/{tag}/{name}";
-            string? digest = asset.GetProperty("digest").GetString();
-            long size = asset.GetProperty("size").GetInt64();
-            if (asset.GetProperty("browser_download_url").GetString() != expected || digest is null ||
-                !Regex.IsMatch(digest, @"\Asha256:[0-9a-f]{64}\z", RegexOptions.IgnoreCase) || size is <= 0 or > MaxArchive)
+            // Only with the SHA-256 the release lists for it: an update replaces files of a port in place.
+            var found = Catalog.Asset(source, tag!, asset, root);
+            if (found == null || found.Value.digest.Length == 0 || found.Value.size > MaxArchive)
                 throw new AppError("update_feed", "the UPDATE archive has no usable digest");
-            return new Release(tag!, new Uri($"{ReleasesPage}/tag/{tag}"), new Uri(expected), digest[7..], size);
+            return new Release(tag!, new Uri($"{source.Web}/releases/tag/{tag}"), new Uri(found.Value.url), found.Value.digest, found.Value.size);
         }
         throw new AppError("update_feed", $"{tag} has no UPDATE archive");
     }

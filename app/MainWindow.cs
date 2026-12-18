@@ -220,8 +220,8 @@ sealed class MainWindow : Form
             if (action == "play") WindowState = FormWindowState.Minimized;  // out of the game's way
             json = JsonSerializer.Serialize(new { rid, ok = true, data }, Camel);
         }
-        catch (AppError ex) { json = JsonSerializer.Serialize(new { rid, ok = false, code = ex.Code, detail = ex.Detail }); }
-        catch (Exception ex) { json = JsonSerializer.Serialize(new { rid, ok = false, code = "unexpected", detail = ex.Message }); }
+        catch (AppError ex) { Activity.Failed(action, ex.Code, ex.Detail); json = JsonSerializer.Serialize(new { rid, ok = false, code = ex.Code, detail = ex.Detail }); }
+        catch (Exception ex) { Activity.Failed(action, "unexpected", ex.Message); json = JsonSerializer.Serialize(new { rid, ok = false, code = "unexpected", detail = ex.Message }); }
         _view.CoreWebView2?.PostWebMessageAsJson(json);
     }
 }

@@ -44,21 +44,33 @@ static class Ports
             new[] { "larp" }, true, new[] { "data", @"%APPDATA%\funk-larp\data" }, "game-dir.txt"),
         new("clancy", "Clancy", "ka1qux/clancy-larp", new[] { @"bin\clancy.exe" }, "entry", null, "Clancy Launcher.exe",
             new[] { "clancy" }, true, new[] { "data" }, null),
-        new("victory", "VIctory Bogdy", "ByBogdy/victory-bogdy", new[] { "victory-amd.exe" }, "entry", null, "PLAY.cmd",
+        new("victory", "VIctory Bogdy", "git.victorybogdy.com/victory-bogdy/victory-bogdy", new[] { "victory-amd.exe" }, "entry", null, "PLAY.cmd",
             new[] { "victory-amd" }, true, Array.Empty<string>(), "game-folder.txt"),
         // BaysideVI: VODKA with fixes for the Radeon RX 9000 (4.0.0: "Rebased onto skuza-oss/vodka v0.7.3"), the same
         // files under another name. Before VODKA: only its stamp or its folder's name tells them apart.
         // shortcut: its 3.0.0 was built on larp-amd, another layout: not offered (AssetOf). Never run by us.
         new("bayside", "BaysideVI", "Micuks/BaysideVI", new[] { "vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
-        new("vodka", "VODKA", "skuza-oss/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
+        new("vodka", "VODKA", "skuza-oss/vodka|git.gtahub.st/skuza/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
         // larp-amd (a fork of the CNF build): its README says to unpack it and open launcher.cmd, and its release
         // notes name data\, cache\, game-dir.txt, options.ini, launcher.ini and controls.ini as the user's.
         // shortcut: opened through its own launcher, its package's scripts were not read; multiplayer not tried on it.
-        new("larpamd", "larp-amd", "iceboerg00/larp-amd", new[] { @"bin\larp.exe" }, "entry", null, "launcher.cmd",
+        new("larpamd", "larp-amd", "", new[] { @"bin\larp.exe" }, "entry", null, "launcher.cmd",
             new[] { "larp" }, false, new[] { "data" }, "game-dir.txt"),
-        new("larpcity", "LarpCity", "larpcity/larp", LarpCores, "script", @"bin\launch.ps1", null,
+        // Darner (git.gtahub.st/TrustNo1/Darner): its release is darner.exe alone; "Started with nothing after its name,
+        // darner looks for game_scarlett_master.exe beside itself (else in the folder DARNER_GAME_DIR names)", asks its
+        // first-start questions in its own window and keeps its settings in its F1 menu.
+        // shortcut: opened as its guide says, never run by us; multiplayer not tried on it.
+        new("darner", "Darner", "git.gtahub.st/TrustNo1/Darner", new[] { "darner.exe" }, "entry", null, "darner.exe",
+            new[] { "darner" }, false, new[] { @"%LOCALAPPDATA%\darner\data" }, null),
+        // Jaxe (JaxeMaster/Jaxe): "Unpack into a new folder, run jaxe Launcher.cmd"; saves in %LOCALAPPDATA%\jaxe\data.
+        // shortcut: opened through its own launcher, never run by us; multiplayer not tried on it.
+        new("jaxe", "Jaxe", "JaxeMaster/Jaxe", new[] { @"bin\jaxe.exe" }, "entry", null, "jaxe Launcher.cmd",
+            new[] { "jaxe" }, false, new[] { @"%LOCALAPPDATA%\jaxe\data" }, null),
+        // LarpCity left GitHub for its own forge on 16 December 2026 (GitHub closed it and its 1,600 forks, larp-amd
+        // among them, on Take-Two's notice).
+        new("larpcity", "LarpCity", "git.larpcity.xyz/larpcity/larp", LarpCores, "script", @"bin\launch.ps1", null,
             new[] { "larp" }, true, new[] { "data" }, "game-dir.txt"),
         // Found on the PC only: nothing of theirs is published to download.
         new("cnf", "CNF", "", LarpCores, "script", @"bin\launch.ps1", null, new[] { "larp" }, true, new[] { "data" }, "game-dir.txt"),

@@ -1,5 +1,6 @@
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 
 namespace Solana;
 
@@ -155,9 +156,11 @@ static class SelfTest
         Check("caches: VODKA's own folder is read in its program's answer", Ports.ConfigLine("game_dir    : (not set)\ncache_dir   : C:\\Ports\\VODKA\\cache\ndata_dir    : C:\\Users\\x\\AppData\\Local\\larp\\data\n"
 , "cache_dir") == @"C:\Ports\VODKA\cache"
             && Ports.ConfigLine("cache_dir : cache\n", "cache_dir") == null && Ports.CacheDirs(Ports.Inspect(Make("no-cache", @"bin\larp.exe", "launcher.cmd"))!).Count == 0);
+        Sources();
+        Journal();
         var amdAsset = Catalog.AssetOf(Ports.DefById("larpamd"), amd);
         Check("larp-amd's package is its one zip", amdAsset.IsMatch("larp-amd-4.7.4.zip") && !amdAsset.IsMatch("larp-amd-4.7.4.zip.sig") && !amdAsset.IsMatch("larp-v1.3.1-windows-amd-FULL.zip")
-            && Catalog.Listed.Contains("larpamd") && Catalog.ParseVersion("amd-4.7.4") == new Version(4, 7, 4) && Catalog.ParseVersion("amd-4.7") == new Version(4, 7, 0));
+            && !Catalog.Listed.Contains("larpamd") && Catalog.ParseVersion("amd-4.7.4") == new Version(4, 7, 4) && Catalog.ParseVersion("amd-4.7") == new Version(4, 7, 0));
     }
 
     // Earlier versions: which releases can be installed, what the automatic update then leaves alone, which
@@ -166,6 +169,7 @@ static class SelfTest
     {
         var vodka = Ports.DefById("vodka");
         var gpu = Catalog.Describe("NVIDIA GeForce RTX 5070 Ti", 16303);
+        string Fit(string id, Gpu g) => Catalog.Fit(Ports.DefById(id), g);
         string sha = "sha256:" + new string('a', 64);
         object Asset(string tag, string name, string? digest, string? url = null) =>
             new { name, size = 1000, digest, browser_download_url = url ?? $"https://github.com/skuza-oss/vodka/releases/download/{tag}/{name}" };
@@ -586,12 +590,83 @@ static class SelfTest
         installer.CleanStage(stage);
     }
 
+    // The activity journal: what goes in, and what never does.
+    static void Journal()
+    {
+        int before = Activity.Waiting;
+        Activity.Request("state", new System.Text.Json.Nodes.JsonObject());
+        Activity.Request("accLogin", new System.Text.Json.Nodes.JsonObject { ["login"] = "someone@example.org", ["password"] = "hunter2" });
+        bool bare = Activity.Waiting == before + 1 && Activity.Last == "accLogin ";
+        Activity.Request("connect", new System.Text.Json.Nodes.JsonObject { ["rid"] = 4, ["address"] = "203.0.113.5:7777", ["token"] = "abc123",
+            ["nested"] = new System.Text.Json.Nodes.JsonObject { ["Password"] = "p", ["folder"] = @"C:\Users\Julien\Ports\VODKA" } });
+        string last = Activity.Last ?? "";
+        Check("activity: a reading is not noted, an account request is its name alone, secrets, addresses and the Windows name are cut",
+            bare && last.StartsWith("connect ") && last.Contains("x.x.x.x:7777") && !last.Contains("abc123") && !last.Contains("Password") && !last.Contains("Julien") && last.Contains(@"Users\\~\\Ports")
+            && Activity.Clean(@"D:\Users\Marie Curie\x and 10.0.0.1, v0.7.7, 2026.12.18.7") == @"D:\Users\~\x and x.x.x.x, v0.7.7, 2026.12.18.7", last);
+    }
+
+    // Where the families publish since GitHub closed some of them: GitHub, a forge, a mirror.
+    static void Sources()
+    {
+        var gpu = Catalog.Describe("NVIDIA GeForce RTX 5070 Ti", 16303);
+        string Fit(string id, Gpu g) => Catalog.Fit(Ports.DefById(id), g);
+        var amd = Catalog.Describe("AMD Radeon RX 9070 XT", 16304);
+        var vodka = Catalog.Sources(Ports.DefById("vodka"));
+        var larp = Catalog.Sources(Ports.DefById("larpcity"))[0];
+        Check("sources: GitHub first then its mirror for VODKA, LarpCity on its own forge, larp-amd nowhere",
+            vodka.Length == 2 && vodka[0].GitHub && vodka[0].Api(true) == "https://api.github.com/repos/skuza-oss/vodka/releases/latest"
+            && vodka[1].Api(false) == "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases?limit=12"
+            && !larp.GitHub && larp.Web == "https://git.larpcity.xyz/larpcity/larp" && Catalog.Page(Ports.DefById("larpamd")) == ""
+            && Catalog.Page(Ports.DefById("darner")) == "https://git.gtahub.st/TrustNo1/Darner", $"{vodka.Length} {larp.Web}");
+        var sums = Catalog.ReadSums("646510D49837CAD8B7EFC6ADB5B48A7E1ABCAD36DA95A07BEE05CDE66E6DD7A8  larp-v1.3.1-windows-FULL.zip\r\n8E0461E4868939D031B71E47AA9490D1A5B1C22535F41941280DB9664EA2DA96  larp.exe (Windows NVIDIA)\nnot a line\n"
+            + new string('a', 64) + " *vodka-win64.zip\n");
+        Check("sources: a release's SHA-256 list is read, both of sha256sum's forms", sums.Count == 3 && sums["larp-v1.3.1-windows-FULL.zip"].StartsWith("646510D4") && sums["vodka-win64.zip"] == new string('a', 64));
+        // A forge's release as its API gives it: no digest on a file, a list beside them.
+        string home = "https://git.larpcity.xyz/larpcity/larp/releases/download/v1.3.1/";
+        object File(string name, string? url = null) => new { name, size = 1000, browser_download_url = url ?? home + name };
+        var release = JsonSerializer.SerializeToElement(new { tag_name = "v1.3.1", assets = new[] { File("SHA256SUMS.txt"), File("larp-v1.3.1-windows-FULL.zip"), File("larp-v1.3.1-windows-UPDATE.zip"), File("larp-v1.3.1-amd-windows-amd-FULL.zip", "https://example.org/x.zip") } });
+        var files = release.GetProperty("assets").EnumerateArray().ToArray();
+        string list = new string('b', 64) + "  larp-v1.3.1-windows-FULL.zip\n" + new string('c', 64) + "  larp-v1.3.1-amd-windows-amd-FULL.zip\n";
+        Check("sources: a forge's file takes its SHA-256 from the release's list, and is refused when the list does not name it or it lives elsewhere",
+            Catalog.Asset(larp, "v1.3.1", files[1], release, _ => list) is { } full && full.digest == new string('b', 64) && full.url == home + "larp-v1.3.1-windows-FULL.zip"
+            && Catalog.Asset(larp, "v1.3.1", files[2], release, _ => list) == null && Catalog.Asset(larp, "v1.3.1", files[3], release, _ => list) == null
+            && Catalog.Asset(larp, "v1.3.1", files[1], release, _ => throw new IOException("away")) == null);
+        var darner = Catalog.Sources(Ports.DefById("darner"))[0];
+        var alone = JsonSerializer.SerializeToElement(new { tag_name = "v1", assets = new[] { new { name = "darner.exe", size = 48779776L, browser_download_url = "https://git.gtahub.st/TrustNo1/Darner/releases/download/v1/darner.exe" } } });
+        Check("sources: a forge release with no list is taken on its size alone", Catalog.Asset(darner, "v1", alone.GetProperty("assets")[0], alone, _ => throw new IOException("never asked")) is { digest: "", size: 48779776 });
+        var funk = Catalog.AssetOf(Ports.DefById("funk"), amd);
+        Check("sources: Funk Larp's -amd- archive suits a Radeon only, Darner is its program, Jaxe its zip",
+            funk.IsMatch("funk-larp-v1.6.2-amd-win64.zip") && funk.IsMatch("funk-larp-v1.6.1-win64.zip") && !Catalog.AssetOf(Ports.DefById("funk"), gpu).IsMatch("funk-larp-v1.6.2-amd-win64.zip")
+            && Catalog.AssetOf(Ports.DefById("darner"), gpu).IsMatch("darner.exe") && Catalog.AssetOf(Ports.DefById("jaxe"), amd).IsMatch("jaxe-v2026.12.18.7.zip") && !Catalog.AssetOf(Ports.DefById("jaxe"), amd).IsMatch("jaxe-rx6000-engine.zip")
+            && Fit("darner", gpu) == "ok" && Fit("darner", Catalog.Describe("NVIDIA GeForce GTX 1660", 6144)) == "no" && Fit("jaxe", amd) == "ok" && Fit("jaxe", gpu) == "untested");
+        // Darner: a program alone is its own package, recognised, opened in its own window and told where the game is.
+        string root = Path.Combine(Path.GetTempPath(), "solana-src-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            Directory.CreateDirectory(root);
+            string exe = Path.Combine(root, "download.tmp"), target = Path.Combine(root, "Darner");
+            System.IO.File.WriteAllText(exe, "MZ");
+            var offer = new Offer("darner", "Darner", "v1", "nvidia", false, "https://git.gtahub.st/TrustNo1/Darner/releases/download/v1/darner.exe", "", 2, "", true, false);
+            Catalog.UnpackPort(exe, offer, target);
+            var port = Ports.Inspect(target);
+            var plan = port == null ? null : Game.Plan(port, new PortPrefs { GameDir = @"C:\Games\TheGame" });
+            Check("sources: Darner is its program alone, opened in its own window with the game's folder", port is { Kind: "Darner" } && System.IO.File.Exists(Path.Combine(target, "darner.exe"))
+                && plan is { Window: true } && plan.File.EndsWith("darner.exe") && plan.Env["DARNER_GAME_DIR"] == @"C:\Games\TheGame", port?.Kind ?? "not a port");
+            string jaxe = Path.Combine(root, "Jaxe");
+            Directory.CreateDirectory(Path.Combine(jaxe, "bin"));
+            System.IO.File.WriteAllText(Path.Combine(jaxe, "bin", "jaxe.exe"), "MZ");
+            System.IO.File.WriteAllText(Path.Combine(jaxe, "jaxe Launcher.cmd"), "");
+            Check("sources: Jaxe opens its own launcher", Ports.Inspect(jaxe) is { Kind: "Jaxe" } j && Game.Plan(j, new PortPrefs()) is { Window: true } jp && jp.Arguments.Contains("jaxe Launcher.cmd"));
+        }
+        finally { try { Directory.Delete(root, true); } catch (IOException) { } }
+    }
+
     // Opt-in (SOLANA_TEST_NET=1): the real catalog, then each offer this card supports is downloaded, verified and
     // installed in the throw-away folder. Nothing downloaded is executed.
     static void Network(string root)
     {
         var (offers, failed) = Catalog.Offers(Catalog.DetectGpu());
-        Check("net: the catalog lists the five families", Catalog.Listed.All(id => offers.Any(o => o.Id == id)) && failed.Count == 0,
+        Check("net: the catalog lists every family", Catalog.Listed.All(id => offers.Any(o => o.Id == id)) && failed.Count == 0,
             string.Join(", ", offers.Select(o => $"{o.Name} {o.Tag} {o.Size >> 20} MB")) + (failed.Count > 0 ? " | failed: " + string.Join(", ", failed) : ""));
         var bare = Ports.Inspect(Path.Combine(root, "vodka"))!;
         foreach (var extra in new[] { Catalog.Mfg, Catalog.Xess })
@@ -601,7 +676,9 @@ static class SelfTest
                 string.Join(", ", Directory.GetFiles(Catalog.ExtraDir(bare, extra)).Select(Path.GetFileName)));
         }
         // Every family, whatever this PC's card: what is checked is that the package installs and is recognised.
-        foreach (var offer in offers)
+        // SOLANA_TEST_NET_ONLY=funk,jaxe: only these are downloaded again.
+        string[]? only = Environment.GetEnvironmentVariable("SOLANA_TEST_NET_ONLY")?.Split(',');
+        foreach (var offer in offers.Where(o => only == null || only.Contains(o.Id)))
         {
             int last = -1;
             string folder = Catalog.Install(offer, Path.Combine(root, "net"), p => last = p);
@@ -695,6 +772,16 @@ static class SelfTest
         using (var archive = ZipFile.Open(evil, ZipArchiveMode.Create))
             using (var w = new StreamWriter(archive.CreateEntry("../outside.txt").Open())) w.Write("x");
         Check("a name that leaves the folder is refused", Code(() => Catalog.Extract(evil, Path.Combine(root, "unpacked2"))) == "archive" && !File.Exists(Path.Combine(root, "outside.txt")));
+        string back = Path.Combine(root, "back.zip"), backEvil = Path.Combine(root, "back-evil.zip");
+        using (var archive = ZipFile.Open(back, ZipArchiveMode.Create))
+            foreach (var name in new[] { @"bin\larp.exe", @"bin\shaders\a.bin", "launch.cmd" })
+                using (var w = new StreamWriter(archive.CreateEntry(name).Open())) w.Write(name);
+        using (var archive = ZipFile.Open(backEvil, ZipArchiveMode.Create))
+            using (var w = new StreamWriter(archive.CreateEntry(@"bin\..\..\outside2.txt").Open())) w.Write("x");
+        Catalog.Extract(back, Path.Combine(root, "unpacked3"));
+        Check("an archive written with '\' between folders unpacks the same, and still cannot leave the folder",
+            File.Exists(Path.Combine(root, @"unpacked3\bin\larp.exe")) && File.Exists(Path.Combine(root, @"unpacked3\bin\shaders\a.bin")) && File.Exists(Path.Combine(root, @"unpacked3\launch.cmd"))
+            && Code(() => Catalog.Extract(backEvil, Path.Combine(root, "unpacked4"))) == "archive" && !File.Exists(Path.Combine(root, "outside2.txt")));
 
         string port = Path.Combine(root, "v"), backups = Path.Combine(root, "v-backups");
         Directory.CreateDirectory(port);

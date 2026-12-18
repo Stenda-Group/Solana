@@ -31,6 +31,7 @@ sealed partial class Bridge
 
     public object? Handle(string action, JsonObject m)
     {
+        Activity.Request(action, m);
         if (Social(action, m, out var social)) return social;
         // The slow ones run outside the lock; the page keeps asking for the state meanwhile.
         switch (action)
@@ -360,8 +361,8 @@ sealed partial class Bridge
                 var offer = offers.FirstOrDefault(o => o.Id == def.Id);
                 return new
                 {
-                    id = def.Id, name = def.Name, repo = def.Repo, fit = Catalog.Fit(def, _gpu), online = def.Online, ownLauncher = def.Launch == "entry",
-                    tag = offer?.Tag, size = offer?.Size ?? 0, page = offer?.Page ?? $"https://github.com/{def.Repo}", notes = Notes(offer?.Notes),
+                    id = def.Id, name = def.Name, repo = Catalog.Page(def), fit = Catalog.Fit(def, _gpu), online = def.Online, ownLauncher = def.Launch == "entry",
+                    tag = offer?.Tag, size = offer?.Size ?? 0, page = offer?.Page ?? Catalog.Page(def), notes = Notes(offer?.Notes),
                     recommended = offer?.Recommended ?? false, unreachable = failed.Contains(def.Name),
                     installed = ports.Where(p => p.Kind == def.Name).Select(p => p.Folder).ToArray(),
                 };
@@ -544,6 +545,8 @@ sealed partial class Bridge
         if (coop) prefs = prefs.OnCoop();
         string profile = prefs.Profile;
         Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {(coop ? Game.CoopFolder : profile)}");
+        var started = DateTime.UtcNow;
+        Activity.Note("game.start", new { port = port.Kind, version = port.Version, coop, settings = prefs });
         if (!coop) SyncSaves(port, profile, pull: true);
         try { OnlineMod.PresenceMod(port, prefs.Mods && _s.DiscordPresence); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log("Discord card: " + e.Message); }  // the game starts anyway
@@ -554,6 +557,7 @@ sealed partial class Bridge
             _game = Game.Start(port, prefs, Log, code =>
             {
                 Log($"exit {code}");
+                Activity.Note("game.exit", new { port = port.Kind, version = port.Version, code, minutes = (int)(DateTime.UtcNow - started).TotalMinutes });
                 if (Ports.GameRunning()) return;
                 RejoinSaves(port);
                 if (coop) DropBorrowed(port);
@@ -1013,7 +1017,7 @@ sealed partial class Bridge
         var port = string.IsNullOrEmpty(folder) ? Selected() : Ports.Inspect(folder);
         string? item = what switch
         {
-            "releases" => port is { Def.Repo.Length: > 0 } ? $"https://github.com/{port.Def.Repo}/releases" : ReleaseFeed.ReleasesPage,
+            "releases" => port is { Def.Repo.Length: > 0 } ? Catalog.Page(port.Def) + "/releases" : ReleaseFeed.ReleasesPage,
             "log" => File.Exists(LogFile) ? LogFile : AppSettings.AppFolder,
             _ when port == null => null,
             "folder" => port.Folder,

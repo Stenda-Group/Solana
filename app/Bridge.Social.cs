@@ -32,7 +32,7 @@ sealed partial class Bridge
         {
             // ---- what the server says, asked once at start and again now and then
             case "openRepo":
-                Process.Start(new ProcessStartInfo($"https://github.com/{Ports.DefById(Text("id")).Repo}/releases") { UseShellExecute = true })?.Dispose();
+                if (Catalog.Page(Ports.DefById(Text("id"))) is { Length: > 0 } site) Process.Start(new ProcessStartInfo(site + "/releases") { UseShellExecute = true })?.Dispose();
                 return true;
             case "home":
                 if (_home == null || DateTime.UtcNow - _homeAt > TimeSpan.FromMinutes(10))
@@ -214,6 +214,8 @@ sealed partial class Bridge
 
     // Every 30 s while signed in: tells the server what this player is doing, takes the friends' news, and lists
     // (or unlists) the game hosted here.
+    bool _startNoted;
+
     void Beat()
     {
         string token = Token;
@@ -232,6 +234,14 @@ sealed partial class Bridge
             string state = hosting ? "hosting" : running ? "playing" : "online";
             var answer = Api.Call("presence", new JsonObject { ["state"] = state, ["detail"] = running && port != null ? $"{port.Kind} {port.Version}".Trim() : "" }, token);
             lock (_lock) _social = answer.DeepClone();
+            if (!_startNoted)
+            {
+                _startNoted = true;
+                Activity.Note("app.start", new { gpu = _gpu.Name, vramMb = _gpu.VramMb, windows = Environment.OSVersion.Version.ToString(),
+                    language = _s.Language, ports = ports.Select(p => $"{p.Kind} {p.Version}".Trim()) });
+            }
+            try { Activity.Flush(token, Version); }
+            catch (AppError e) when (e.Code != "api_auth") { }  // they stay for the next beat
             if (hosting && port != null && Publish(port, online, internet, token) != null) _published = true;
             else if (_published) { _published = false; Api.Call("serverClose", null, token); }
             PortInfo? played;

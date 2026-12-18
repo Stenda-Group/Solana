@@ -109,6 +109,11 @@ static class Catalog
         "victory" => gpu.Vendor == "amd" ? "ok" : gpu.Vendor == "nvidia" ? "experimental" : "untested",
         "clancy" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
         "funk" => gpu.Rtx ? "ok" : "untested",
+        // Darner's setup guide: a card with ray tracing is required (it stops at the start without), DLSS on an RTX,
+        // FSR on the others.
+        "darner" => gpu.Rtx ? "ok" : gpu.Vendor == "nvidia" ? "no" : "untested",
+        // Jaxe: "tuned for AMD Radeon cards (RX 6000 and newer)", with an NVIDIA profile in its launcher.
+        "jaxe" => gpu.Vendor == "amd" ? (Regex.Match(gpu.Name, @"\bRX\s*(\d)\d{3}\b", RegexOptions.IgnoreCase) is { Success: true } j && j.Groups[1].Value[0] >= '6' ? "ok" : "untested") : "untested",
         "larpamd" => gpu.Rtx || (gpu.Vendor == "intel" && Regex.IsMatch(gpu.Name, @"\bArc\b", RegexOptions.IgnoreCase)) ? "ok"
             : Regex.IsMatch(gpu.Name, @"\bVega\b|\bGTX\s*10\d\d", RegexOptions.IgnoreCase) ? "no"
             : gpu.Vendor == "amd" && Regex.Match(gpu.Name, @"\bRX\s*(\d{3,4})", RegexOptions.IgnoreCase) is { Success: true } rx ? (rx.Groups[1].Value is { Length: 4 } n && n[0] >= '6' ? "ok" : "no")
@@ -123,26 +128,65 @@ static class Catalog
         "vodka" => @"\Avodka-win64\.zip\z",
         "victory" => @"\Avictory-bogdy-v[\w.]+-windows-x64[\w.-]*\.zip\z",
         "clancy" => @"\AClancy-[\d.]+\.zip\z",
-        "funk" => @"\Afunk-larp-v[\w.]+-win64\.zip\z",
+        // Funk Larp 1.6.2: "AMD users: grab the -amd- zip"; the longest name that suits is the one taken (Pick).
+        "funk" => gpu.Vendor == "amd" ? @"\Afunk-larp-v[\w.]+?(-amd)?-win64\.zip\z" : @"\Afunk-larp-v[\w.]+-win64\.zip\z",
         "larpamd" => @"\Alarp-amd-[\d.]+\.zip\z",
         "bayside" => @"\ABaysideVI-v([4-9]|\d\d)\.[\d.]+-win64\.zip\z",  // from 4.0.0: before, it was larp-amd's layout
+        "darner" => @"\Adarner\.exe\z",  // its releases are the program alone
+        "jaxe" => @"\Ajaxe-v[\d.]+\.zip\z",
         _ => @"\A\z",
     }, RegexOptions.IgnoreCase);
 
-    // The order the page shows them in.
-    public static readonly string[] Listed = { "larpcity", "vodka", "victory", "clancy", "funk", "larpamd", "bayside" };
+    // The order the page shows them in. Left out since December 2026: larp-amd (closed with GitHub's copy of
+    // LarpCity, published nowhere else) and VIctory Bogdy (now a split archive behind its own launcher); a folder
+    // of theirs already on the PC is still recognised and started.
+    public static readonly string[] Listed = { "larpcity", "vodka", "darner", "clancy", "funk", "jaxe", "bayside" };
+
+    // Where a family publishes: GitHub ("owner/name") or a forge of its own ("host/owner/name": Forgejo, where the
+    // projects went when GitHub closed LarpCity and its forks in December 2026). Several, apart by '|', are asked
+    // in that order: VODKA names git.gtahub.st as its mirror "when GitHub is down".
+    internal sealed record Source(string Host, string Path)
+    {
+        public bool GitHub => Host == "github.com";
+        public string Web => $"https://{Host}/{Path}";
+        public string Api(bool latest) => GitHub
+            ? $"https://api.github.com/repos/{Path}/releases" + (latest ? "/latest" : "?per_page=12")
+            : $"https://{Host}/api/v1/repos/{Path}/releases" + (latest ? "/latest" : "?limit=12");
+    }
+
+    internal static Source[] Sources(PortDef def) => def.Repo.Split('|', StringSplitOptions.RemoveEmptyEntries)
+        .Select(r => r.Count(c => c == '/') >= 2 ? new Source(r[..r.IndexOf('/')], r[(r.IndexOf('/') + 1)..]) : new Source("github.com", r)).ToArray();
+
+    // The project's own page, "" for a family that publishes nothing.
+    public static string Page(PortDef def) => Sources(def).FirstOrDefault()?.Web ?? "";
+
+    // A family's releases from the first place that answers; when none does, the last answer one of them gave.
+    internal static (JsonElement feed, Source source) Feed(PortDef def, bool latest)
+    {
+        var sources = Sources(def);
+        Exception? error = null;
+        foreach (var s in sources)
+            try { return (Get(s.Api(latest), stale: false), s); }
+            catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException) { error = ex; }
+        foreach (var s in sources)
+            if (Saved(FeedFile(s.Api(latest))) is { } last) return (last, s);
+        throw error ?? new AppError("feed", def.Name);
+    }
+
+    // Of a release's files, the one for this PC: where two suit (Funk Larp's plain and -amd- archives for a Radeon),
+    // the longer name is the more specific.
+    static (string url, string digest, long size)? Pick(JsonElement release, Regex pattern, Source source, string tag) =>
+        release.GetProperty("assets").EnumerateArray().Where(a => pattern.IsMatch(a.GetProperty("name").GetString() ?? ""))
+            .OrderByDescending(a => a.GetProperty("name").GetString()!.Length).Select(a => Asset(source, tag, a, release)).FirstOrDefault(a => a != null);
 
     // The latest stable release of one family, or null when it carries nothing for this PC.
     public static Offer? Latest(PortDef def, Gpu gpu)
     {
-        var release = Api(def.Repo + "/releases/latest");
+        var (release, source) = Feed(def, latest: true);
         string tag = release.GetProperty("tag_name").GetString() ?? "";
-        var pattern = AssetOf(def, gpu);
-        foreach (var asset in release.GetProperty("assets").EnumerateArray())
-            if (pattern.IsMatch(asset.GetProperty("name").GetString() ?? "") && Asset(def.Repo, tag, asset) is { } a)
-                return new Offer(def.Id, def.Name, tag, gpu.Variant, false, a.url, a.digest, a.size, $"https://github.com/{def.Repo}/releases/tag/{tag}",
-                    Fit(def, gpu) != "no", false) { Notes = release.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "" };
-        return null;
+        if (Pick(release, AssetOf(def, gpu), source, tag) is not { } a) return null;
+        return new Offer(def.Id, def.Name, tag, gpu.Variant, false, a.url, a.digest, a.size, $"{source.Web}/releases/tag/{tag}",
+            Fit(def, gpu) != "no", false) { Notes = release.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "" };
     }
 
     // Every family's latest release. One that cannot be read (GitHub down, a renamed archive) is left out and named
@@ -175,15 +219,16 @@ static class Catalog
     // The family's recent releases, newest first. Asked only when the user opens the list, and kept 20 minutes (Api).
     public static List<Release> Releases(PortDef def, Gpu gpu)
     {
-        try { return ReadReleases(def, gpu, Api(def.Repo + "/releases?per_page=12")); }
+        try { var (feed, source) = Feed(def, latest: false); return ReadReleases(def, gpu, feed, source); }
         catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or OperationCanceledException or KeyNotFoundException or InvalidOperationException)
         {
             throw new AppError("feed", def.Name);
         }
     }
 
-    internal static List<Release> ReadReleases(PortDef def, Gpu gpu, JsonElement feed)
+    internal static List<Release> ReadReleases(PortDef def, Gpu gpu, JsonElement feed, Source? from = null)
     {
+        var source = from ?? Sources(def)[0];
         var pattern = AssetOf(def, gpu);
         var list = new List<Release>();
         foreach (var release in feed.EnumerateArray())
@@ -192,10 +237,8 @@ static class Catalog
             // A tag is written in the port's stamp and shown: only the plain ones are taken.
             if (!Regex.IsMatch(tag, @"\A[\w.-]{1,40}\z") || (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)) continue;
             bool pre = release.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True;
-            Offer? offer = null;
-            foreach (var asset in release.GetProperty("assets").EnumerateArray())
-                if (offer == null && pattern.IsMatch(asset.GetProperty("name").GetString() ?? "") && Asset(def.Repo, tag, asset) is { } a)
-                    offer = new Offer(def.Id, def.Name, tag, gpu.Variant, pre, a.url, a.digest, a.size, $"https://github.com/{def.Repo}/releases/tag/{tag}", Fit(def, gpu) != "no", false);
+            Offer? offer = Pick(release, pattern, source, tag) is { } a
+                ? new Offer(def.Id, def.Name, tag, gpu.Variant, pre, a.url, a.digest, a.size, $"{source.Web}/releases/tag/{tag}", Fit(def, gpu) != "no", false) : null;
             list.Add(new Release(tag, release.TryGetProperty("published_at", out var date) ? date.GetString() ?? "" : "", pre, offer));
         }
         return list;
@@ -237,30 +280,47 @@ static class Catalog
 
     // GitHub allows 60 questions an hour to an anonymous address: an answer is kept 20 minutes, from one start of
     // Solana to the next, and when GitHub refuses or is away the last one it gave is used.
-    internal static JsonElement Api(string path, int seconds = 30)
+    internal static JsonElement Api(string path, int seconds = 30) => Get("https://api.github.com/repos/" + path, stale: true, seconds);
+
+    static string FeedFile(string url, string ext = ".json") => Path.Combine(AppSettings.AppFolder, "feeds",
+        Regex.Replace(Regex.Replace(url, @"\Ahttps://(api\.github\.com/repos/)?", ""), "[^A-Za-z0-9.-]", "_") + ext);
+
+    // stale: when the place does not answer, its last answer will do (a family with several places asks the next first).
+    internal static JsonElement Get(string url, bool stale, int seconds = 30)
     {
-        string file = Path.Combine(AppSettings.AppFolder, "feeds", Regex.Replace(path, "[^A-Za-z0-9.-]", "_") + ".json");
+        string file = FeedFile(url);
         if (Saved(file, TimeSpan.FromMinutes(20)) is { } recent) return recent;
-        try { return Ask(path, seconds, file); }
-        catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException)
+        try
         {
-            if (Saved(file) is { } last) return last;
+            byte[] body = Fetch(url, seconds, 8 * 1024 * 1024);
+            using var doc = JsonDocument.Parse(body);
+            Keep(file, body);
+            return doc.RootElement.Clone();
+        }
+        catch (Exception ex) when (stale && ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException)
+        {
+            if (stale && Saved(file) is { } last) return last;
             throw;
         }
     }
 
-    static JsonElement Ask(string path, int seconds, string file)
+    static byte[] Fetch(string url, int seconds, int most)
     {
-        using var request = new HttpRequestMessage(HttpMethod.Get, "https://api.github.com/repos/" + path);
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
+        using var request = new HttpRequestMessage(HttpMethod.Get, url);
+        request.Headers.Accept.ParseAdd(url.StartsWith("https://api.github.com/", StringComparison.Ordinal) ? "application/vnd.github+json" : "*/*");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(seconds));
         using var response = Http.Send(request, deadline.Token);
-        if (!response.IsSuccessStatusCode) throw new AppError("feed", $"GitHub {(int)response.StatusCode}");
+        // 451 is GitHub's answer for a project closed on a rights holder's notice.
+        if (!response.IsSuccessStatusCode) throw new AppError("feed", $"{request.RequestUri!.Host} {(int)response.StatusCode}");
         byte[] body = response.Content.ReadAsByteArrayAsync(deadline.Token).GetAwaiter().GetResult();
-        using var doc = JsonDocument.Parse(body);
+        if (body.Length > most) throw new AppError("feed", "larger than expected");
+        return body;
+    }
+
+    static void Keep(string file, byte[] body)
+    {
         try { Directory.CreateDirectory(Path.GetDirectoryName(file)!); File.WriteAllBytes(file, body); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
-        return doc.RootElement.Clone();
     }
 
     // An archive is taken only from the release it belongs to, and only with the SHA-256 GitHub computed for it.
@@ -272,6 +332,46 @@ static class Catalog
         if (url != $"https://github.com/{repo}/releases/download/{tag}/{name}" || digest == null ||
             !Regex.IsMatch(digest, @"\Asha256:[0-9a-f]{64}\z", RegexOptions.IgnoreCase) || size is <= 0 or > 1024L * 1024 * 1024) return null;
         return (url, digest[7..], size);
+    }
+
+    // The same on a forge, which computes nothing: the SHA-256 is the one the release lists for the file
+    // (SHA256SUMS.txt beside it). A file its list does not name is refused.
+    // shortcut: a release with no list at all (Darner publishes its program alone) is taken on its size and the
+    // forge's HTTPS, digest ""; to tighten the day such a project publishes a list.
+    internal static (string url, string digest, long size)? Asset(Source source, string tag, JsonElement asset, JsonElement release, Func<string, string>? read = null)
+    {
+        if (source.GitHub) return Asset(source.Path, tag, asset);
+        string name = asset.GetProperty("name").GetString() ?? "", url = asset.GetProperty("browser_download_url").GetString() ?? "";
+        long size = asset.GetProperty("size").GetInt64();
+        string home = $"{source.Web}/releases/download/{tag}/";
+        if (url != home + name || size is <= 0 or > 1024L * 1024 * 1024) return null;
+        var list = release.GetProperty("assets").EnumerateArray().FirstOrDefault(a => Regex.IsMatch(a.GetProperty("name").GetString() ?? "", @"sha256.*\.txt\z", RegexOptions.IgnoreCase)
+            && a.GetProperty("browser_download_url").GetString() == home + a.GetProperty("name").GetString());
+        if (list.ValueKind == JsonValueKind.Undefined) return (url, "", size);
+        string text;
+        try { text = (read ?? Text)(list.GetProperty("browser_download_url").GetString()!); }
+        catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or OperationCanceledException) { return null; }
+        return ReadSums(text).TryGetValue(name, out var digest) ? (url, digest, size) : null;
+    }
+
+    // A small text a release publishes (its SHA-256 list), kept like a feed.
+    static string Text(string url)
+    {
+        string file = FeedFile(url, ".txt");
+        try { if (File.Exists(file) && DateTime.UtcNow - File.GetLastWriteTimeUtc(file) < TimeSpan.FromMinutes(20)) return File.ReadAllText(file); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        byte[] body = Fetch(url, 30, 256 * 1024);
+        Keep(file, body);
+        return System.Text.Encoding.UTF8.GetString(body);
+    }
+
+    // "<64 hex digits>  <file name>" a line (sha256sum's format, a '*' before the name for binary mode).
+    internal static Dictionary<string, string> ReadSums(string text)
+    {
+        var sums = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var line in text.Split('\n'))
+            if (Regex.Match(line, @"\A\s*([0-9A-Fa-f]{64})\s+\*?(.+?)\s*\z") is { Success: true } m) sums[m.Groups[2].Value] = m.Groups[1].Value;
+        return sums;
     }
 
     // ---------------------------------------------------------------- download and install
@@ -296,7 +396,8 @@ static class Catalog
             int percent = (int)(total * 100 / size);
             if (percent != last) progress(last = percent);
         }
-        if (total != size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase))
+        Activity.Note("download", new { url, size, complete = total == size });
+        if (total != size || (digest.Length > 0 && !Convert.ToHexString(hash.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase)))
             throw new AppError("download", "the file is not the one published");
     }
 
@@ -306,23 +407,34 @@ static class Catalog
     {
         using var archive = ZipFile.OpenRead(zip);
         if (archive.Entries.Count > 20_000 || archive.Entries.Sum(e => e.Length) > 4L * 1024 * 1024 * 1024) throw new AppError("archive", "larger than expected");
-        var files = archive.Entries.Where(e => !e.FullName.EndsWith('/')).ToList();
+        // Some packages are zipped by a Windows tool that writes '\' between folders (Funk Larp 1.6.2): the same thing.
+        static string Name(ZipArchiveEntry e) => e.FullName.Replace('\\', '/');
+        var files = archive.Entries.Where(e => !Name(e).EndsWith('/')).ToList();
         // One folder, perhaps with a text note beside it (INSTALL-UPDATE.txt): the folder is the package.
-        var folders = files.Where(e => e.FullName.Contains('/')).Select(e => e.FullName.Split('/')[0]).Distinct().ToList();
-        var loose = files.Where(e => !e.FullName.Contains('/')).ToList();
+        var folders = files.Where(e => Name(e).Contains('/')).Select(e => Name(e).Split('/')[0]).Distinct().ToList();
+        var loose = files.Where(e => !Name(e).Contains('/')).ToList();
         string? prefix = folders.Count == 1 && (loose.Count == 0 || (loose.Count == 1 && loose[0].FullName.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)))
             ? folders[0] + "/" : null;
         Directory.CreateDirectory(target);
         foreach (var entry in files)
         {
-            string name = entry.FullName;
-            if (name.Contains('\\') || name.Contains(':') || name.Split('/').Any(part => part is "" or "." or "..") ||
+            string name = Name(entry);
+            if (name.Contains(':') || name.Split('/').Any(part => part is "" or "." or "..") ||
                 ((entry.ExternalAttributes >> 16) & 0xF000) == 0xA000) throw new AppError("archive", name);
             if (prefix != null) { if (!name.StartsWith(prefix)) continue; name = name[prefix.Length..]; }
             string path = Files.Guarded(target, name.Replace('/', '\\'));
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             entry.ExtractToFile(path, overwrite: false);
         }
+    }
+
+    // A release that is the program alone (Darner: darner.exe, no archive) is its own package.
+    internal static void UnpackPort(string file, Offer offer, string target)
+    {
+        string name = Path.GetFileName(new Uri(offer.Url).LocalPath);
+        if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { Extract(file, target); return; }
+        Directory.CreateDirectory(target);
+        File.Copy(file, Files.Guarded(target, name));
     }
 
     // Downloads the port into a new folder under parent and returns that folder.
@@ -336,7 +448,7 @@ static class Catalog
         {
             Download(offer.Url, offer.Digest, offer.Size, zip, progress);
             progress(100);
-            Extract(zip, target);
+            UnpackPort(zip, offer, target);
         }
         finally { File.Delete(zip); }
         if (Ports.Inspect(target) == null) throw new AppError("archive", "no port inside");
@@ -584,6 +696,7 @@ static class Catalog
     {
         "data", "cache", "logs", "mods", "options.ini", "controls.ini", "settings.ini", "game-dir.txt", "game-folder.txt", "user.ps1", "user.env", Ports.Stamp,
         "launcher.ini", @"bin\controls.ini",  // larp-amd: its launcher's choices, and the keys it also reads beside larp.exe
+        @"bin\bindings.ini",  // Jaxe: the keys the player set
     };
     static bool Owned(string name) => UserOwned.Contains(name.Split('\\')[0]) || UserOwned.Contains(name);
 
@@ -596,12 +709,12 @@ static class Catalog
         {
             // Everything is downloaded and unpacked before the first file of the port is touched.
             Download(offer.Url, offer.Digest, offer.Size, zip, leaving == null ? progress : p => progress(p / 2));
-            Extract(zip, stage);
+            UnpackPort(zip, offer, stage);
             if (Ports.Inspect(stage) == null) throw new AppError("archive", "no port inside");
             if (leaving != null)
             {
                 Download(leaving.Url, leaving.Digest, leaving.Size, old, p => progress(50 + p / 2));
-                Extract(old, old + ".d");
+                UnpackPort(old, leaving, old + ".d");
             }
             Lay(port.Folder, stage, backup, leaving == null ? null : old + ".d");
         }
