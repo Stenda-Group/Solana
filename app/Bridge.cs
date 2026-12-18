@@ -55,6 +55,18 @@ sealed partial class Bridge
             case "versions": return VersionsState(Target(m));
             case "cacheInfo": { var cached = Target(m); return new { kind = cached.Kind, version = cached.Version, bytes = Ports.CacheBytes(cached) }; }
             case "clearCache": ClearCache(Target(m)); lock (_lock) return State();
+            case "shaders": PrepareShaders(RequirePort()); lock (_lock) return State();
+            case "shadersStop":
+                _shadersStopped = true;
+                try { _shaders?.Kill(true); } catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
+                lock (_lock) return State();
+            case "health": return Health();
+            case "pcOpen":
+                // Windows' own page for what a check found, nothing is changed from here.
+                if (m["id"]?.GetValue<string>() switch { "hags" => "ms-settings:display-advancedgraphics", "pagefile" => "SystemPropertiesAdvanced.exe", _ => null } is { } windows)
+                    Process.Start(new ProcessStartInfo(windows) { UseShellExecute = true })?.Dispose();
+                return null;
+            case "crashSeen": lock (_lock) { _crash = null; return State(); }
             case "installVersion": InstallVersion(Target(m), m["tag"]?.GetValue<string>() ?? ""); lock (_lock) return State();
             case "portInfo": return Summary(Target(m));
             case "fg": SetFgBackend(m["backend"]?.GetValue<string>() ?? ""); lock (_lock) return State();
@@ -169,6 +181,52 @@ sealed partial class Bridge
                     throw new AppError("unexpected", action);
             }
         }
+    }
+
+    // ---------------------------------------------------------------- shaders, this PC, why the game stopped
+
+    Process? _shaders;
+    volatile bool _shadersStopped;
+    (string Kind, string Why, int Code)? _crash;
+
+    // The port prepares its shaders with no game on screen (Shaders.cs); "prepared" is remembered for this program
+    // and this driver only.
+    void PrepareShaders(PortInfo port)
+    {
+        if (Shaders.Way(port) == null) throw new AppError("unexpected", "shaders");
+        if (Ports.GameRunning()) throw new AppError("game_running");
+        PortPrefs prefs;
+        lock (_lock) prefs = _s.For(port.Folder);
+        string dir = Ports.GameDir(port, prefs);
+        if (!Ports.GameDirValid(dir)) throw new AppError("no_game", dir);
+        _shadersStopped = false;
+        int code = -1;
+        try { Job("shaders", port.Kind, progress => code = Shaders.Run(port, prefs, progress, Log, p => _shaders = p)); }
+        finally { _shaders = null; }
+        Log($"shaders: exit {code}{(_shadersStopped ? " (stopped)" : "")}");
+        Activity.Note("shaders", new { port = port.Kind, version = port.Version, code, stopped = _shadersStopped });
+        if (_shadersStopped) return;
+        // Funk Larp's 3 and LarpCity's 1 say "not all of it": what was made is kept, nothing is called prepared.
+        if (code != 0) throw new AppError("shaders_failed", code.ToString());
+        lock (_lock) { _s.For(port.Folder).ShadersFor = Shaders.Stamp(port, _gpu); _s.Save(); }
+    }
+
+    object Health()
+    {
+        PortInfo? port;
+        string dir = "";
+        lock (_lock) { port = Selected(); if (port != null) dir = Ports.GameDir(port, _s.For(port.Folder)); }
+        return new { checks = PcCheck.Run(_gpu, port, dir) };
+    }
+
+    // What the game printed since it was started, read for a known cause when it leaves on an error.
+    void ReadCrash(PortInfo port, int code)
+    {
+        string[] last;
+        lock (_log) { int from = _log.FindLastIndex(l => l.Contains("  > ")); last = _log.Skip(Math.Max(from, 0)).ToArray(); }
+        string? why = code == 0 ? null : PcCheck.Crash(code, last);
+        lock (_lock) _crash = why == null ? null : (port.Kind, why, code);
+        if (why != null) Log($"exit {code}: {why}");
     }
 
     // ---------------------------------------------------------------- ports
@@ -546,6 +604,7 @@ sealed partial class Bridge
         string profile = prefs.Profile;
         Log($"{port.Kind} {port.Version} · Xbox Series {(prefs.SeriesS ? "S" : "X")} · {(coop ? Game.CoopFolder : profile)}");
         var started = DateTime.UtcNow;
+        lock (_lock) _crash = null;
         Activity.Note("game.start", new { port = port.Kind, version = port.Version, coop, settings = prefs });
         if (!coop) SyncSaves(port, profile, pull: true);
         try { OnlineMod.PresenceMod(port, prefs.Mods && _s.DiscordPresence); }
@@ -557,7 +616,8 @@ sealed partial class Bridge
             _game = Game.Start(port, prefs, Log, code =>
             {
                 Log($"exit {code}");
-                Activity.Note("game.exit", new { port = port.Kind, version = port.Version, code, minutes = (int)(DateTime.UtcNow - started).TotalMinutes });
+                ReadCrash(port, code);
+                Activity.Note("game.exit", new { port = port.Kind, version = port.Version, code, minutes = (int)(DateTime.UtcNow - started).TotalMinutes, why = _crash?.Why });
                 if (Ports.GameRunning()) return;
                 RejoinSaves(port);
                 if (coop) DropBorrowed(port);
@@ -974,6 +1034,8 @@ sealed partial class Bridge
                 resolution = GameConfig.GetValue(settings, "resolution") ?? "", upscaler = GameConfig.GetValue(settings, "upscaler") ?? "",
                 frameGeneration = GameConfig.GetValue(settings, "frame_generation") ?? "",
                 line = Game.Plan(port, prefs).Display,
+                // first: this port only prepares what an earlier game has shown it.
+                shaders = new { state = Shaders.State(port, prefs, _gpu), first = Shaders.Way(port) is not (null or "vodka") },
             };
             update = UpdateState(port);
         }
@@ -990,6 +1052,7 @@ sealed partial class Bridge
                 canRuntimes = Catalog.RuntimesMissing(p), update = UpdateState(p), versions = Versioned(p), caches = Ports.CacheDirs(p).Count > 0,
             }),
             port = selected, update, log,
+            crash = _crash is { } crashed ? new { kind = crashed.Kind, why = crashed.Why, code = crashed.Code } : null,
             task = _task == null ? null : new { kind = _task, detail = _taskDetail, percent = _taskPercent },
             gpu = new { name = _gpu.Name, vendor = _gpu.Vendor, vramMb = _gpu.VramMb, series = _gpu.Series, rtx = _gpu.Rtx },
             advice = new { variant = _gpu.Variant, seriesS = Catalog.AdviseSeriesS(_gpu), frameGeneration = Catalog.AdviseFrameGeneration(_gpu) },

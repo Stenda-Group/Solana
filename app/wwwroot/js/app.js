@@ -32,7 +32,7 @@ ICON.sound = svg('<path d="M4 9.500v5h3.500l5 4v-13l-5 4zM16 9a4.500 4.500 0 0 1
 ICON.mute = svg('<path d="M4 9.500v5h3.500l5 4v-13l-5 4zM16.500 9.500l5 5M21.500 9.500l-5 5"/>');
 const NAV = ['home', 'library', 'online', 'friends', 'saves', 'settings'];
 // What Settings holds: the launcher and the start of the game, the port's own options, the keys, the mods, the log.
-const SUB = ['settings', 'graphics', 'controls', 'mods', 'log'];
+const SUB = ['settings', 'graphics', 'controls', 'mods', 'health', 'log'];
 
 // ---------- Bridge to the app (WebView2): { rid, action, ... } out, { rid, ok, data | code, detail } back ----------
 const view = window.chrome?.webview;
@@ -67,6 +67,7 @@ let pending = new Map();    // "file|key" -> new value, not saved yet
 let filter = '';
 let saves = null;
 let mods = null;            // the selected port's mods folder
+let health = null;          // what this PC's checks found, asked when the page opens
 let signature = '';
 
 function toast(text, kind = '') {
@@ -136,6 +137,8 @@ function gpuCard(withPreset) {
 
 // ---------- Small pieces of Solana ----------
 const fitBadge = x => `<span class="fit ${x.fit}">${t('fit.' + x.fit)}</span>`;
+// The shaders' state, on the port that can prepare them: one click to the page that does it.
+const shBadge = x => x.shaders.state === 'none' ? '' : `<button class="fit ${x.shaders.state === 'ready' ? 'ok' : 'untested'}" data-act="go" data-page="health">${t('sh.b.' + x.shaders.state)}</button>`;
 const mpBadge = x => `<span class="fit mp ${x.online ? '' : 'off'}">${t(x.online ? 'mp.yes' : 'mp.no')}</span>`;
 const avatar = (u, cls = '') => `<span class="avatar ${cls}">${u?.avatar ? `<img src="${esc(u.avatar)}" alt="">` : esc((u?.name || '?')[0].toUpperCase())}${u?.state ? `<i class="state-dot ${u.state}"></i>` : ''}</span>`;
 const familyOf = id => catalog?.families?.find(f => f.id === id);
@@ -193,7 +196,7 @@ function homePage() {
     <div class="hero rise">
       <div class="kicker">${t('home.kicker')}</div>
       <h1><span class="grad">${esc(p.kind)}</span><span class="ver">${esc(p.version ? 'v' + p.version.replace(/^v/, '') : '')}</span></h1>
-      <div class="badges" style="margin-top:16px">${fitBadge(p)}${mpBadge(p)}</div>
+      <div class="badges" style="margin-top:16px">${fitBadge(p)}${mpBadge(p)}${shBadge(p)}</div>
       <div class="playrow">
         <button class="play ${S.running ? 'running' : ''}" data-act="play" ${canPlay ? '' : 'disabled'}>${ICON.play}${t(S.running ? 'play.running' : 'play')}</button>
         ${p.online ? `<button class="btn" data-act="go" data-page="online">${ICON.online}${t('home.together')}</button>` : ''}
@@ -202,7 +205,7 @@ function homePage() {
       ${p.ownLauncher ? `<p class="lead small">${t('home.ownLauncher', esc(p.kind))}</p>` : ''}
       ${p.gameDirOk ? '' : `<div class="card row" style="margin-top:18px;max-width:560px"><b class="grow">${t('home.where')}</b><button class="btn primary small" data-act="gameDir">${ICON.folder}${t('home.choose')}</button></div>`}
     </div>
-    <div class="side rise">${up}${friends}${news}</div></div>
+    <div class="side rise">${crashCard()}${up}${friends}${news}</div></div>
     <button class="soundbtn" data-act="sound" aria-label="Sound">${muted ? ICON.mute : ICON.sound}</button>`;
 }
 
@@ -446,7 +449,7 @@ function settingRows() {
 }
 
 // The tabs follow the port in use: one without controls.ini or without a mods folder shows no such tab.
-const subOf = p => SUB.filter(x => x === 'settings' || x === 'log' || (p && (x === 'graphics' ? !p.ownLauncher : p.can[x])));
+const subOf = p => SUB.filter(x => x === 'settings' || x === 'log' || (p && (x === 'health' || (x === 'graphics' ? !p.ownLauncher : p.can[x]))));
 const subnav = () => `<div class="subnav">${subOf(S.port).map(x => `<button class="${page === x ? 'on' : ''}" data-act="go" data-page="${x}">${t(x === 'settings' ? 'set.general' : 'nav.' + x)}</button>`).join('')}<span class="grow"></span>
   ${S.ports.length > 1 ? `<select class="field" id="portpick" aria-label="${t('nav.library')}">${S.ports.map(x => `<option value="${esc(x.folder)}" ${x.folder === S.port?.folder ? 'selected' : ''}>${esc(x.kind + ' ' + x.version)}</option>`).join('')}</select>` : S.port ? `<span class="tag">${esc(S.port.kind + ' ' + S.port.version)}</span>` : ''}</div>`;
 
@@ -482,6 +485,31 @@ function graphicsPage() {
     <div class="muted small">${t('set.english')}</div>${S.port.script ? '' : `<h2>${t('sec.launch')}</h2><div class="card group"><div class="set"><div class="t">${t('o.resolution')}<span class="key mono">LARP_RESOLUTION</span></div><select class="field" data-pref="resolution">${['default', ...S.port.outputSizes].map(v => `<option ${v === S.port.outputSize ? 'selected' : ''}>${v}</option>`).join('')}</select></div><div class="set"><div><div class="t">${t('o.stream_budget')}<span class="key mono">--stream-budget</span></div><div class="n">default, 2000, 3000…</div></div><input class="field" data-pref="streamBudget" value="${esc(S.port.streamBudget)}"></div></div>`}
     <div id="setlist">${cfg.options.length ? settingRows() : `<div class="note" style="margin-top:14px">${t(S.port.ownLauncher ? 'home.ownLauncher' : 'set.none', esc(S.port.kind))}</div>`}</div>`;
   return subnav() + (S.port.can.tune ? `<div class="gfx ${bar ? 'saving' : ''}"><div>${main}</div><aside>${fgCard()}${gpuCard(true)}</aside></div>` : main) + bar;
+}
+
+// Why the game stopped, when what it printed names a known cause.
+function crashCard() {
+  const c = S.crash;
+  return !c ? '' : `<div class="card" style="border-color:rgba(255,111,125,.5)"><div class="row"><span class="tag bad">${esc(c.kind)}</span><b class="grow">${t('crash.title', c.code)}</b></div>
+    <p class="small" style="margin:10px 0 12px">${t('crash.' + c.why)}</p><div class="row" style="justify-content:flex-end">${page === 'health' ? '' : `<button class="btn small ghost" data-act="go" data-page="health">${t('nav.health')}</button>`}<button class="btn small" data-act="crashSeen">${t('crash.ok')}</button></div></div>`;
+}
+
+// The shaders prepared ahead, and what this PC has that a port depends on.
+function healthPage() {
+  const p = S.port;
+  if (!p) return subnav() + `<div class="note">${t('err.no_port')}</div>`;
+  const sh = p.shaders, mine = S.task?.kind === 'shaders', off = !!S.task || S.running || !p.gameDirOk;
+  const shaders = `<div class="card"><div class="row"><h3 class="grow" style="margin:0">${t('sh.title')}</h3>${sh.state === 'none' ? '' : `<span class="tag ${sh.state === 'ready' ? 'ok' : 'warn'}">${t('sh.' + sh.state)}</span>`}</div>
+    <p class="muted small" style="margin:8px 0 ${sh.state === 'none' ? 0 : 12}px">${t(sh.state === 'none' ? 'sh.none' : sh.first ? 'sh.dFirst' : 'sh.d', esc(p.kind))}</p>
+    ${sh.state === 'none' ? '' : mine ? `<div class="row"><span class="grow muted small">${t('sh.running')}</span><button class="btn small" data-act="shadersStop">${t('sh.stop')}</button></div>`
+      : `<div class="row" style="justify-content:flex-end"><button class="btn primary small" data-act="shaders" ${off ? 'disabled' : ''}>${t(sh.state === 'ready' ? 'sh.again' : 'sh.prepare')}</button></div>`}</div>`;
+  const shown = c => c.id === 'pagefile' ? t('pc.pagefile.' + c.text, fmtSize(c.bytes)) : c.id === 'ram' ? fmtSize(c.bytes) : c.id === 'disk' ? t('pc.free', esc(c.text), fmtSize(c.bytes))
+    : c.id === 'driver' ? esc(c.text) : c.text ? esc(c.text) : t(c.level === 'ok' ? 'pc.fine' : 'pc.off');
+  const row = c => `<div class="set"><div style="min-width:0"><div class="t">${t('pc.' + c.id)} <span class="muted small">${shown(c)}</span></div>${c.level === 'ok' ? '' : `<div class="d">${t('pc.' + c.id + '.why')}</div>`}</div>
+    <div class="row">${c.level !== 'ok' && (c.id === 'hags' || c.id === 'pagefile') ? `<button class="btn small" data-act="pcOpen" data-id="${c.id}">${t('pc.open')}</button>` : ''}<span class="tag ${c.level}">${t('pc.l.' + c.level)}</span></div></div>`;
+  const pc = `<h2>${t('pc.title')}</h2><div class="card group">${health ? health.checks.map(row).join('') : '<div class="set"><div class="d">…</div></div>'}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn small" data-act="go" data-page="health">${ICON.refresh}${t('pc.again')}</button></div>`;
+  return subnav() + (S.crash ? `<div style="margin-bottom:14px">${crashCard()}</div>` : '') + shaders + pc;
 }
 
 function logPage() {
@@ -601,7 +629,7 @@ function modsPage() {
 }
 
 const RENDER = { home: homePage, library: libraryPage, online: onlinePage, friends: friendsPage, account: accountPage, saves: savesPage,
-  settings: settingsPage, graphics: graphicsPage, controls: () => subnav() + controlsPage(), mods: () => subnav() + modsPage(), log: logPage };
+  settings: settingsPage, graphics: graphicsPage, controls: () => subnav() + controlsPage(), mods: () => subnav() + modsPage(), health: healthPage, log: logPage };
 
 // ---------- Drawing ----------
 function chrome() {
@@ -664,6 +692,7 @@ async function go(to) {
   if (!S.port) return;
   if (to === 'mods') { try { mods = await call('mods'); } catch (e) { toast(errorText(e), 'bad'); } render(false); }
   if (to === 'graphics' || to === 'controls') { pending.clear(); try { cfg = await call('config'); } catch (e) { cfg = { options: [], controls: null }; toast(errorText(e), 'bad'); } render(false); }
+  if (to === 'health') { try { health = await call('health'); } catch (e) { toast(errorText(e), 'bad'); } render(false); }
   if (to === 'saves') { try { saves = await call('saves'); } catch (e) { toast(errorText(e), 'bad'); } render(false); }
 }
 
@@ -794,6 +823,10 @@ const ACTIONS = {
   modToggle: (d, el) => modsDo('modToggle', { name: d.name, on: !el.classList.contains('on') }),
   modAdd: () => modsDo('modAdd', { title: t('mods.add') }),
   modRemove: async d => { if (await ask({ title: t('rm.title', d.name), text: t('mods.rmText'), ok: t('rm.ok') })) modsDo('modRemove', { name: d.name }); },
+  shaders: async () => { if (await act('shaders') && S.port?.shaders.state === 'ready') toast(t('sh.done'), 'ok'); },
+  shadersStop: () => act('shadersStop'),
+  pcOpen: d => call('pcOpen', { id: d.id }).catch(e => toast(errorText(e), 'bad')),
+  crashSeen: () => act('crashSeen'),
   // The shaders and pipelines the port prepared: it makes them again, saves and settings are elsewhere.
   clearCache: async d => {
     let info;

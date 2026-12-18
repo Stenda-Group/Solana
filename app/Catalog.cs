@@ -15,6 +15,7 @@ sealed record Gpu(string Name, string Vendor, int VramMb, int Series)
     public bool Rtx => Series > 0;
     // The LarpCity package made for this card.
     public string Variant => Vendor switch { "amd" => "amd", "intel" => "arc", _ => "nvidia" };
+    public string Driver { get; init; } = "";  // its driver's version as Windows writes it ("32.0.15.7283"), "" when unread
 }
 
 // A port that can be downloaded: one archive of one GitHub release, with the SHA-256 GitHub publishes for it.
@@ -64,7 +65,7 @@ static class Catalog
                 {
                     long l => l, int i => (uint)i, byte[] { Length: >= 8 } b => BitConverter.ToInt64(b, 0), _ => 0,
                 };
-                var gpu = Describe(desc, (int)(bytes / 1048576));
+                var gpu = Describe(desc, (int)(bytes / 1048576)) with { Driver = key.GetValue("DriverVersion") as string ?? "" };
                 if (best.Name.Length == 0 || gpu.VramMb > best.VramMb) best = gpu;
             }
         }

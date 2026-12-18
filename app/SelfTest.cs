@@ -45,7 +45,9 @@ static class SelfTest
                 && Presence.Multiplayer("fr", 2) == "Multijoueur - 2 joueurs" && Presence.Multiplayer("fr", 1) == "Multijoueur - 1 joueur");
             Check("session log: addresses masked", SessionLog.Mask("E 1 partner arrived from 86.247.12.3:27350, v1.2.3") == "E 1 partner arrived from x.x.x.x:27350, v1.2.3");
             OwnUpdate(root);
+            Health(root);
             if (real != null) SavesOn(real, root);
+            if (real != null && int.TryParse(Environment.GetEnvironmentVariable("SOLANA_TEST_SHADERS"), out int seconds)) RealShaders(real, seconds);
             if (Environment.GetEnvironmentVariable("SOLANA_TEST_NET") == "1") Network(root);
         }
         catch (Exception ex) { Check("no exception", false, ex.ToString()); }
@@ -588,6 +590,74 @@ static class SelfTest
         stage = installer.CreateStage();
         Check("a script the user changed stops the update", Code(() => installer.Install(release, zip, stage)) == "update_custom_script" && Exe() == "old program");
         installer.CleanStage(stage);
+    }
+
+    // Shaders prepared ahead, this PC's checks, a crash's cause.
+    static void Health(string root)
+    {
+        string Make(string name, params string[] files)
+        {
+            string dir = Path.Combine(root, "health", name);
+            foreach (var f in files) { Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(dir, f))!); File.WriteAllText(Path.Combine(dir, f), "x"); }
+            return dir;
+        }
+        Check("shaders: a progress line gives a percentage, colours or not, and nothing else does",
+            Shaders.Percent("PROGRESS 128/9000") == 1 && Shaders.Percent("\u001b[2mPROGRESS 9000/9000\u001b[0m") == 100 && Shaders.Percent("PROGRESS 5/0") == null
+            && Shaders.Percent("prepared     9000/9000 shaders (1 cached)") == null && Shaders.Plain("\u001b[32m INFO\u001b[0m x  ") == " INFO x");
+        string larp = "Get-ChildItem env:LARP_* | ForEach-Object { Remove-Item \"env:$($_.Name)\" }\r\n$env:LARP_CACHE_DIR = Join-Path $here 'cache'\r\n$env:LARP_DATA_DIR = Join-Path $here 'data'\r\n";
+        string copy = Shaders.PreloadCopy(larp);
+        Check("shaders: LarpCity's script is told to preload after it has cleared its variables", copy.Contains("$env:LARP_PRELOAD = '1'\r\n$env:LARP_DATA_DIR")
+            && copy.IndexOf("Remove-Item") < copy.IndexOf("LARP_PRELOAD") && Code(() => Shaders.PreloadCopy("Write-Host 'another script'")) == "no_preload_hook");
+        var gpu = Catalog.Describe("NVIDIA GeForce RTX 5070 Ti", 16303) with { Driver = "32.0.15.7283" };
+        var vodka = Ports.Inspect(Make("vodka", "vodka.exe", @"shader-replace\a.bin"))!;
+        var prefs = new PortPrefs { GameDir = @"C:\game" };
+        var plan = Shaders.Plan(vodka, prefs);
+        bool never = Shaders.State(vodka, prefs, gpu) == "never";
+        prefs.ShadersFor = Shaders.Stamp(vodka, gpu);
+        Check("shaders: VODKA is asked for its full preparation, and 'ready' holds for this program and this driver only",
+            Shaders.Way(vodka) == "vodka" && plan.Arguments == @"prepare-shaders ""C:\game"" --pipelines" && plan.Env["LARP_GAME_DIR"] == @"C:\game" && plan.Env["NO_COLOR"] == "1"
+            && plan.Env["LARP_SHADER_REPLACE"].EndsWith("shader-replace") && !plan.Window && never && Shaders.State(vodka, prefs, gpu) == "ready"
+            && Shaders.State(vodka, prefs, gpu with { Driver = "32.0.15.9000" }) == "stale", plan.Arguments);
+        var darner = Ports.Inspect(Make("darner", "darner.exe"))!;
+        var jaxe = Ports.Inspect(Make("jaxe", @"bin\jaxe.exe", "jaxe Launcher.cmd"))!;
+        Check("shaders: Darner preloads in its own window, Jaxe keeps it to its launcher",
+            Shaders.Plan(darner, prefs) is { Window: true, Arguments: "preload" } d && d.Env["DARNER_GAME_DIR"] == @"C:\game" && Shaders.Way(jaxe) == null && Shaders.State(jaxe, prefs, gpu) == "none");
+
+        long gb = 1024L * 1024 * 1024;
+        Check("pc: NVIDIA's driver number is read in Windows' one", PcCheck.NvidiaDriver("32.0.15.7283") == 572.83m && PcCheck.NvidiaDriver("31.0.15.3623") == 536.23m && PcCheck.NvidiaDriver("") == null && PcCheck.NvidiaDriver("10.0.1") == null);
+        Check("pc: the page file is right when Windows sizes it with room, or fixed and large enough",
+            PcCheck.Pagefile(Array.Empty<string>(), 32 * gb, _ => 100 * gb) is { Level: "bad", Text: "none" }
+            && PcCheck.Pagefile(new[] { @"?:\pagefile.sys" }, 32 * gb, _ => 100 * gb) is { Level: "ok", Text: "auto" }
+            && PcCheck.Pagefile(new[] { @"C:\pagefile.sys 0 0" }, 32 * gb, _ => 5 * gb) is { Level: "warn", Text: "auto" }
+            && PcCheck.Pagefile(new[] { @"C:\pagefile.sys 4096 8192" }, 16 * gb, _ => 100 * gb) is { Level: "warn", Text: "fixed" }
+            && PcCheck.Pagefile(new[] { @"C:\pagefile.sys 16384 32768" }, 32 * gb, _ => 100 * gb) is { Level: "ok", Text: "fixed" } big && big.Bytes == 32 * gb);
+        var found = PcCheck.Run(gpu, vodka, @"C:\no-game-here");
+        Check("pc: the checks run on this PC and name what they read", found.Any(c => c.Id == "driver" && c.Text == "572.83") && found.Any(c => c.Id == "ram" && c.Bytes > 0)
+            && found.Any(c => c.Id == "pagefile") && found.Any(c => c.Id == "avx2") && found.Any(c => c.Id == "apps") && found.All(c => c.Id != "files") && found.All(c => c.Level is "ok" or "warn" or "bad"),
+            string.Join(", ", found.Select(c => $"{c.Id}={c.Level}")));
+        Check("crash: a known cause is read in what the game printed, an unknown one is left alone",
+            PcCheck.Crash(1, new[] { "larp: unhandled exception 0x887A0006 at d3d12.dll+0x1" }) == "gpu" && PcCheck.Crash(78, Array.Empty<string>()) == "dxr"
+            && PcCheck.Crash(-1073741819, new[] { "larp: unhandled exception 0xC0000005 at amdxc64.dll+0x22" }) == "amd"
+            && PcCheck.Crash(-1073741819, new[] { "larp: unhandled exception 0xC0000005 at sl.interposer.dll+0x9" }) == "framegen"
+            && PcCheck.Crash(1, new[] { "allocation failed: os error 1455" }) == "memory" && PcCheck.Crash(1, new[] { "larp: unhandled exception 0x80000003 at game+0x2219650" }) == "native"
+            && PcCheck.Crash(-1073741819, new[] { "larp: unhandled exception 0xC0000005 at game+0x10" }) == "access" && PcCheck.Crash(1, new[] { "bye" }) == null && PcCheck.Crash(101, Array.Empty<string>()) == "internal");
+    }
+
+    // Opt-in (SOLANA_TEST_PORT and SOLANA_TEST_SHADERS=<seconds>): the port's real preparation is started with the
+    // game's folder Solana knows, read for that long, then stopped (what it made is kept by the port).
+    static void RealShaders(string folder, int seconds)
+    {
+        var port = Ports.Inspect(folder)!;
+        string former = AppSettings.AppFolder;
+        AppSettings.AppFolder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Solana");
+        PortPrefs prefs;
+        try { prefs = AppSettings.Load().For(folder); } finally { AppSettings.AppFolder = former; }
+        var lines = new List<string>();
+        int last = -1, code = -2;
+        System.Diagnostics.Process? running = null;
+        var work = Task.Run(() => code = Shaders.Run(port, prefs, p => last = p, l => { lock (lines) lines.Add(l); }, p => running = p));
+        if (!work.Wait(TimeSpan.FromSeconds(seconds))) { try { running?.Kill(true); } catch (InvalidOperationException) { } work.Wait(TimeSpan.FromSeconds(20)); }
+        lock (lines) Check($"real: {port.Kind} {port.Version} prepares its shaders ({seconds} s)", last >= 0 || code == 0, $"percent {last}, exit {code}\n      " + string.Join("\n      ", lines.Take(25)));
     }
 
     // The activity journal: what goes in, and what never does.

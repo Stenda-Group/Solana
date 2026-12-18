@@ -116,6 +116,9 @@ these ports and is still being tried out.
 - **Controls.** Rebind any key or mouse button, add a second one, or remove it.
 - **Mods.** Add, switch off and remove `.dll` and `.asi` mods.
 - **Launch.** Game folder, Xbox Series X or S preset, intro videos, ultrawide, data profile.
+- **Health.** Shaders prepared before you play (VODKA, BaysideVI, LarpCity, Funk Larp, Darner), with their state on the
+  home page; what this PC has that the ports depend on (driver, page file, memory, disk, programs in the way); and,
+  when the game stops on an error, what its last lines say about the cause.
 
 ## Get started
 

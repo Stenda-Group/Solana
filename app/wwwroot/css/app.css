@@ -273,6 +273,7 @@ select.field:focus, input.field:focus, textarea:focus { border-color: var(--pink
 .fit.experimental, .fit.untested { color: var(--warn); background: rgba(255, 200, 87, .12); border-color: rgba(255, 200, 87, .35); }
 .fit.no { color: var(--bad); background: rgba(255, 107, 127, .12); border-color: rgba(255, 107, 127, .35); }
 .fit.mp { color: var(--cyan); background: rgba(63, 224, 208, .12); border-color: rgba(63, 224, 208, .35); }
+button.fit { font: inherit; font-size: 12px; font-weight: 700; cursor: pointer; }
 .fit.mp.off { color: var(--faint); background: none; border-color: var(--line); }
 .soundbtn { position: fixed; right: 26px; bottom: 26px; z-index: 5; width: 42px; height: 42px; border-radius: 50%; border: 1px solid var(--line); background: rgba(13, 10, 36, .6); cursor: pointer; display: grid; place-items: center; color: var(--ink); }
 .soundbtn:hover { background: rgba(13, 10, 36, .85); border-color: rgba(255, 255, 255, .3); }

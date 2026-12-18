@@ -17,7 +17,7 @@ static class Activity
     {
         "install", "installUpdate", "rollback", "installVersion", "clearCache", "fg", "runtimes", "mfg", "xessFg", "ultrawide", "extra", "extraRemove",
         "select", "addFolder", "installFolder", "removePort", "prefs", "gameDir", "play", "saveOptions", "saveBindings", "createControls",
-        "modToggle", "modRemove", "modAdd", "saveToggle", "saveDelete", "saveImport", "saveCopy", "open", "openRepo",
+        "shaders", "shadersStop", "pcOpen", "modToggle", "modRemove", "modAdd", "saveToggle", "saveDelete", "saveImport", "saveCopy", "open", "openRepo",
         "accRegister", "accLogin", "accDiscord", "accForgot", "accRename", "accLogout", "accDelete", "friendAdd", "friendAccept", "friendRemove",
         "internet", "onlineSave", "host", "connTest", "sendLogs", "connect", "favorite", "forget", "onlineRemove",
     };
