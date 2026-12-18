@@ -22,6 +22,7 @@ static class OnlineMod
 
     public static void Sweep(PortInfo port)
     {
+        File.Delete(Path.Combine(AppSettings.AppFolder, "cloudflared.exe"));  // its relay's tunnel, fetched from Cloudflare
         string mods = Ports.ModsDir(port);
         if (!Directory.Exists(mods)) return;
         foreach (var f in OldFiles) File.Delete(Path.Combine(mods, f));

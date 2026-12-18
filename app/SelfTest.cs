@@ -256,9 +256,10 @@ static class SelfTest
         if (Directory.Exists(mods)) Directory.Delete(mods, recursive: true);  // what the tests before left there
         Directory.CreateDirectory(mods);
         foreach (var f in new[] { "SolanaOnline.asi.off", "SolanaOnline.ini", "LeonidaOnline.asi", "Solana.log", "ViceMenu.asi.off", "other.dll" }) File.WriteAllText(Path.Combine(mods, f), "x");
+        File.WriteAllText(Path.Combine(Directory.CreateDirectory(AppSettings.AppFolder).FullName, "cloudflared.exe"), "x");
         OnlineMod.Sweep(port);
-        Check("online: the mod of Solana's first versions is swept out of the port, and nothing else",
-            string.Join(' ', Directory.GetFiles(mods).Select(Path.GetFileName).Order()) == "other.dll ViceMenu.asi.off", string.Join(' ', Directory.GetFiles(mods).Select(Path.GetFileName)));
+        Check("online: the mod of Solana's first versions is swept out of the port with its relay's program, and nothing else",
+            !File.Exists(Path.Combine(AppSettings.AppFolder, "cloudflared.exe")) && string.Join(' ', Directory.GetFiles(mods).Select(Path.GetFileName).Order()) == "other.dll ViceMenu.asi.off", string.Join(' ', Directory.GetFiles(mods).Select(Path.GetFileName)));
         OnlineMod.PresenceMod(port, true);
         bool put = File.Exists(Path.Combine(mods, "SolanaPresence.asi")) && File.Exists(Path.Combine(mods, "ViceHook.dll"));
         OnlineMod.PresenceMod(port, false);
