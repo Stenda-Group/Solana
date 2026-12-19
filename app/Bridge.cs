@@ -208,7 +208,7 @@ sealed partial class Bridge
         if (_shadersStopped) return;
         // Funk Larp's 3 and LarpCity's 1 say "not all of it": what was made is kept, nothing is called prepared.
         if (code != 0) throw new AppError("shaders_failed", code.ToString());
-        lock (_lock) { _s.For(port.Folder).ShadersFor = Shaders.Stamp(port, _gpu); _s.Save(); }
+        lock (_lock) { _s.For(port.Folder).ShadersFor = Shaders.Stamp(port, _gpu, _s.For(port.Folder)); _s.Save(); }
     }
 
     object Health()

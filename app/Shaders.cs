@@ -22,16 +22,22 @@ static class Shaders
         : port.Script && port.Def.Profiles ? "larp"
         : null;
 
-    // What "prepared" was said of: this program and this driver. Another of either makes them again.
-    public static string Stamp(PortInfo port, Gpu gpu)
+    // VODKA 0.8.0: "Pass --console to offline shader preparation so Series S prepares the same pipelines it uses in game".
+    // shortcut: VODKA itself only; BaysideVI (VODKA 0.7.3 underneath) gets it once its own version says it is built on 0.8.
+    internal static bool ConsoleAware(PortInfo port) => port.Def.Id == "vodka" && Ports.VersionKey(port.Version) >= new Version(0, 8, 0);
+    static bool AsSeriesS(PortInfo port, PortPrefs prefs) => prefs.SeriesS && ConsoleAware(port);
+
+    // What "prepared" was said of: this program, this driver and, where the port prepares for it, Series S. Another of
+    // any makes them again.
+    public static string Stamp(PortInfo port, Gpu gpu, PortPrefs prefs)
     {
-        try { var core = new FileInfo(port.Core); return $"{core.Length}-{core.LastWriteTimeUtc.Ticks}-{gpu.Driver}"; }
+        try { var core = new FileInfo(port.Core); return $"{core.Length}-{core.LastWriteTimeUtc.Ticks}-{gpu.Driver}" + (AsSeriesS(port, prefs) ? "-series-s" : ""); }
         catch (IOException) { return ""; }
     }
 
     // "none" (the port has no way Solana knows), "never", "ready" or "stale" (the port or the driver has changed since).
     public static string State(PortInfo port, PortPrefs prefs, Gpu gpu) =>
-        Way(port) == null ? "none" : prefs.ShadersFor.Length == 0 ? "never" : prefs.ShadersFor == Stamp(port, gpu) ? "ready" : "stale";
+        Way(port) == null ? "none" : prefs.ShadersFor.Length == 0 ? "never" : prefs.ShadersFor == Stamp(port, gpu, prefs) ? "ready" : "stale";
 
     public static LaunchPlan Plan(PortInfo port, PortPrefs prefs)
     {
@@ -41,7 +47,8 @@ static class Shaders
             case "vodka":
                 var env = new Dictionary<string, string> { ["LARP_GAME_DIR"] = dir, ["NO_COLOR"] = "1" };
                 if (Directory.Exists(Path.Combine(home, "shader-replace"))) env["LARP_SHADER_REPLACE"] = Path.Combine(home, "shader-replace");
-                return new LaunchPlan(port.Core, $"prepare-shaders \"{dir}\" --pipelines", home, env, $"{Path.GetFileName(port.Core)} prepare-shaders --pipelines");
+                string console = AsSeriesS(port, prefs) ? " --console series-s" : "";
+                return new LaunchPlan(port.Core, $"prepare-shaders \"{dir}\" --pipelines{console}", home, env, $"{Path.GetFileName(port.Core)} prepare-shaders --pipelines{console}");
             case "darner":
                 return new LaunchPlan(port.Core, "preload", port.Folder, new() { ["DARNER_GAME_DIR"] = dir }, "darner.exe preload") { Window = true };
             case "switch":

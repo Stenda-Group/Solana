@@ -223,7 +223,7 @@ static class Ports
         return found.Values.OrderByDescending(p => VersionKey(p.Version)).ThenByDescending(LastUse).ToList();
     }
 
-    static Version VersionKey(string v)
+    internal static Version VersionKey(string v)
     {
         var m = Regex.Match(v, @"^\d+(\.\d+){1,3}");
         bool preview = v.Contains('-');  // 1.3.0-rc.1 comes before 1.3.0

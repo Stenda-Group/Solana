@@ -706,11 +706,18 @@ static class SelfTest
         var prefs = new PortPrefs { GameDir = @"C:\game" };
         var plan = Shaders.Plan(vodka, prefs);
         bool never = Shaders.State(vodka, prefs, gpu) == "never";
-        prefs.ShadersFor = Shaders.Stamp(vodka, gpu);
+        prefs.ShadersFor = Shaders.Stamp(vodka, gpu, prefs);
         Check("shaders: VODKA is asked for its full preparation, and 'ready' holds for this program and this driver only",
             Shaders.Way(vodka) == "vodka" && plan.Arguments == @"prepare-shaders ""C:\game"" --pipelines" && plan.Env["LARP_GAME_DIR"] == @"C:\game" && plan.Env["NO_COLOR"] == "1"
             && plan.Env["LARP_SHADER_REPLACE"].EndsWith("shader-replace") && !plan.Window && never && Shaders.State(vodka, prefs, gpu) == "ready"
             && Shaders.State(vodka, prefs, gpu with { Driver = "32.0.15.9000" }) == "stale", plan.Arguments);
+        var v08 = vodka with { Version = "0.8.1" };
+        var sPrefs = new PortPrefs { GameDir = @"C:\game", SeriesS = true };
+        sPrefs.ShadersFor = Shaders.Stamp(v08, gpu, new PortPrefs { GameDir = @"C:\game" });
+        Check("shaders: VODKA 0.8 prepares for Series S when played in Series S, and a switch of console makes them again; an older VODKA is not told",
+            Shaders.Plan(v08, sPrefs).Arguments.EndsWith("--pipelines --console series-s") && Shaders.State(v08, sPrefs, gpu) == "stale"
+            && Shaders.Plan(vodka with { Version = "0.7.7" }, sPrefs).Arguments.EndsWith("--pipelines") && Shaders.Plan(v08, prefs).Arguments.EndsWith("--pipelines"),
+            Shaders.Plan(v08, sPrefs).Arguments);
         var darner = Ports.Inspect(Make("darner", "darner.exe"))!;
         var jaxe = Ports.Inspect(Make("jaxe", @"bin\jaxe.exe", "jaxe Launcher.cmd"))!;
         Check("shaders: Darner preloads in its own window, Jaxe keeps it to its launcher",
