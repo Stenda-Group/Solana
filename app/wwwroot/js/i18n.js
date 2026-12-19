@@ -319,6 +319,7 @@ const T = {
   "sh.ready": ["Prêts", "Ready", "Listos", "Pronti", "Готовы"],
   "sh.never": ["Pas encore préparés", "Not prepared yet", "Aún sin preparar", "Non ancora preparati", "Ещё не подготовлены"],
   "sh.stale": ["À refaire : le portage ou le pilote a changé", "To redo: the port or the driver has changed", "Rehacer: el port o el controlador ha cambiado", "Da rifare: il port o il driver è cambiato", "Нужно заново: порт или драйвер изменился"],
+  "opt.ps5pro": ["Series X avec tous les détails au maximum, comme le profil PS5 Pro de VODKA (12 Go de mémoire vidéo et plus)", "Series X with every detail at its highest, as VODKA's PS5 Pro profile (12 GB of video memory and more)", "Series X con todos los detalles al máximo, como el perfil PS5 Pro de VODKA (12 GB de memoria de vídeo o más)", "Series X con tutti i dettagli al massimo, come il profilo PS5 Pro di VODKA (12 GB di memoria video o più)", "Series X со всеми деталями на максимуме, как профиль PS5 Pro в VODKA (от 12 ГБ видеопамяти)"],
   "sh.b.ready": ["Shaders prêts", "Shaders ready", "Shaders listos", "Shader pronti", "Шейдеры готовы"],
   "sh.b.never": ["Shaders à préparer", "Shaders to prepare", "Shaders por preparar", "Shader da preparare", "Шейдеры не готовы"],
   "sh.b.stale": ["Shaders à refaire", "Shaders to redo", "Shaders por rehacer", "Shader da rifare", "Шейдеры нужно обновить"],

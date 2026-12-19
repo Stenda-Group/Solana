@@ -705,7 +705,26 @@ static class SelfTest
         var vodka = Ports.Inspect(Make("vodka", "vodka.exe", @"shader-replace\a.bin"))!;
         var prefs = new PortPrefs { GameDir = @"C:\game" };
         var plan = Shaders.Plan(vodka, prefs);
-        bool never = Shaders.State(vodka, prefs, gpu) == "never";
+        // This PC's own VODKA cache counts for a port that names none (as a real VODKA would): "ready" then.
+        bool never = Shaders.State(vodka, prefs, gpu) == (Shaders.HasCache(vodka) ? "ready" : "never");
+        var funkPort = Ports.Inspect(Make("funk-cache", @"bin\larp.exe", @"cache\shaders\a.bin"));
+        Check("shaders: a port whose cache already holds shaders is not asked to prepare them", funkPort == null || Shaders.HasCache(funkPort),
+            funkPort?.Kind ?? "not a port");
+        string proData = Path.Combine(root, "health", "pro-data"), proTitle = Path.Combine(proData, "7952987A");
+        Directory.CreateDirectory(proTitle);
+        string proIni = Path.Combine(proTitle, "settings.ini");
+        File.WriteAllText(proIni, "; Upscaler.\r\nupscaler = default\r\n" + string.Concat(GameConfig.ProDetail.Keys.Append("reflex").Append("ray_reconstruction").Select(k => $"; {k}.\r\n{k} = default\r\n")));
+        var pro = new GameConfig(vodka, proData, Path.Combine(root, "health", "pro-store"), () => false);
+        bool before = pro.IsPs5Pro();
+        pro.SetPs5Pro(true, nvidia: true);
+        string on = File.ReadAllText(proIni);
+        bool isPro = pro.IsPs5Pro();
+        pro.SetPs5Pro(false, nvidia: true);
+        string off = File.ReadAllText(proIni);
+        Check("PS5 Pro: VODKA's detail values are written and read back as Pro; leaving it puts them back to default (Reflex on with DLSS)",
+            !before && isPro && GameConfig.GetValue(on, "bvh_quality") == "ultra" && GameConfig.GetValue(on, "reflex") == "boost" && GameConfig.GetValue(on, "ray_reconstruction") == "on"
+            && on.Contains("; bvh_quality.") && !pro.IsPs5Pro() && GameConfig.GetValue(off, "bvh_quality") == "default" && GameConfig.GetValue(off, "reflex") == "on"
+            && GameConfig.GetValue(off, "upscaler") == "default", $"{GameConfig.ProDetail.Count} values");
         prefs.ShadersFor = Shaders.Stamp(vodka, gpu, prefs);
         Check("shaders: VODKA is asked for its full preparation, and 'ready' holds for this program and this driver only",
             Shaders.Way(vodka) == "vodka" && plan.Arguments == @"prepare-shaders ""C:\game"" --pipelines" && plan.Env["LARP_GAME_DIR"] == @"C:\game" && plan.Env["NO_COLOR"] == "1"

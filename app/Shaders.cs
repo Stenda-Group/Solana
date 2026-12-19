@@ -36,8 +36,21 @@ static class Shaders
     }
 
     // "none" (the port has no way Solana knows), "never", "ready" or "stale" (the port or the driver has changed since).
+    // A port whose cache already holds shaders (prepared by its own launcher, or by playing: every port makes them by
+    // itself) is not "never": Solana only knows what it prepared itself, and asked a player to prepare shaders his PC
+    // had for weeks (19/12/2026). Preparing through Solana is a choice, never a requirement.
+    // shortcut: "some shaders", not "all of them"; a port makes the missing ones as it plays.
     public static string State(PortInfo port, PortPrefs prefs, Gpu gpu) =>
-        Way(port) == null ? "none" : prefs.ShadersFor.Length == 0 ? "never" : prefs.ShadersFor == Stamp(port, gpu, prefs) ? "ready" : "stale";
+        Way(port) == null ? "none"
+        : prefs.ShadersFor.Length == 0 ? (HasCache(port) ? "ready" : "never")
+        : prefs.ShadersFor == Stamp(port, gpu, prefs) ? "ready" : "stale";
+
+    internal static bool HasCache(PortInfo port)
+    {
+        var all = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint };
+        try { return Ports.CacheDirs(port).Any(d => Directory.EnumerateFiles(d, "*", all).Any()); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
+    }
 
     public static LaunchPlan Plan(PortInfo port, PortPrefs prefs)
     {

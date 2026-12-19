@@ -112,6 +112,7 @@ sealed partial class Bridge
                     {
                         var prefs = _s.For(current.Folder);
                         if (m["seriesS"] is { } s) prefs.SeriesS = s.GetValue<bool>();
+                        if (m["ps5Pro"] is { } pro && current.Def.Vodka) Config(current).SetPs5Pro(pro.GetValue<bool>(), _gpu.Vendor == "nvidia");
                         if (m["intro"] is { } i) prefs.Intro = i.GetValue<bool>();
                         if (m["mods"] is { } mods) prefs.Mods = mods.GetValue<bool>();
                         if (m["profile"]?.GetValue<string>() is { } profile && Ports.Profiles(current).Contains(profile, StringComparer.OrdinalIgnoreCase)) prefs.Profile = profile;
@@ -1026,7 +1027,7 @@ sealed partial class Bridge
                 // A port opened through its own launcher asks for the game's folder there.
                 gameDir, gameDirOk = Ports.GameDirValid(gameDir) || port.Def.Launch == "entry", profiles,
                 canSeriesS = !port.Script || switches.Contains("SeriesS"), canIntro = !port.Script || switches.Contains("Intro"),
-                seriesS = prefs.SeriesS, intro = prefs.Intro, profile = prefs.Profile, streamBudget = prefs.StreamBudget,
+                seriesS = prefs.SeriesS, canPs5Pro = port.Def.Vodka, ps5Pro = port.Def.Vodka && !prefs.SeriesS && Config(port).IsPs5Pro(), intro = prefs.Intro, profile = prefs.Profile, streamBudget = prefs.StreamBudget,
                 outputSize = prefs.Resolution, outputSizes = Game.Resolutions,
                 ultrawide = Game.ReadsUltrawide(port) ? Game.Ultrawide(port, prefs) : File.Exists(Catalog.UltrawideDll(port)), ultrawideBuiltIn = Game.ReadsUltrawide(port),
                 mods = prefs.Mods, modCount = Mods.List(Ports.ModsDir(port)).Count(f => f.On),

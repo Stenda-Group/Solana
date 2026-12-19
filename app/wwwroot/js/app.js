@@ -139,7 +139,8 @@ function gpuCard(withPreset) {
 // ---------- Small pieces of Solana ----------
 const fitBadge = x => `<span class="fit ${x.fit}">${t('fit.' + x.fit)}</span>`;
 // The shaders' state, on the port that can prepare them: one click to the page that does it.
-const shBadge = x => x.shaders.state === 'none' ? '' : `<button class="fit ${x.shaders.state === 'ready' ? 'ok' : 'untested'}" data-act="go" data-page="health">${t('sh.b.' + x.shaders.state)}</button>`;
+// Only "ready" is said on the card: preparing through Solana is a choice (Health), the game makes its shaders anyway.
+const shBadge = x => x.shaders.state !== 'ready' ? '' : `<button class="fit ${x.shaders.state === 'ready' ? 'ok' : 'untested'}" data-act="go" data-page="health">${t('sh.b.' + x.shaders.state)}</button>`;
 const mpBadge = x => `<span class="fit mp ${x.online ? '' : 'off'}">${t(x.online ? 'mp.yes' : 'mp.no')}</span>`;
 const avatar = (u, cls = '') => `<span class="avatar ${cls}">${u?.avatar ? `<img src="${esc(u.avatar)}" alt="">` : esc((u?.name || '?')[0].toUpperCase())}${u?.state ? `<i class="state-dot ${u.state}"></i>` : ''}</span>`;
 const familyOf = id => catalog?.families?.find(f => f.id === id);
@@ -490,7 +491,7 @@ function settingsPage() {
   return `${subnav()}${launcher}<h2>${t('set.launch')} <small>${esc(p.kind + ' ' + p.version)}</small></h2><div class="card group">
     <div class="set"><div style="min-width:0"><div class="t">${t('home.gamedir')}</div><div class="d ellipsis ${p.gameDirOk ? '' : 'why'}" title="${esc(p.gameDir)}">${esc(p.gameDir || t('home.missing'))}</div></div><button class="btn small" data-act="gameDir">${ICON.folder}${t('home.choose')}</button></div>
     ${p.ownLauncher ? `<div class="set"><div class="d">${t('home.ownLauncher', esc(p.kind))}</div></div>` : `
-    ${p.canSeriesS ? line(t('opt.console'), `<div class="seg"><button class="${p.seriesS ? '' : 'on'}" data-act="console" data-v="x">Series X</button><button class="${p.seriesS ? 'on' : ''}" data-act="console" data-v="s">Series S</button></div>`) : ''}
+    ${p.canSeriesS ? line(t('opt.console'), `<div class="seg"><button class="${p.seriesS || p.ps5Pro ? '' : 'on'}" data-act="console" data-v="x">Series X</button><button class="${p.seriesS ? 'on' : ''}" data-act="console" data-v="s">Series S</button>${p.canPs5Pro ? `<button class="${p.ps5Pro ? 'on' : ''}" data-act="console" data-v="pro" title="${esc(t('opt.ps5pro'))}">PS5 Pro</button>` : ''}</div>`) : ''}
     ${p.profiles.length > 1 ? line(t('opt.profile'), `<select class="field" data-pref="profile">${p.profiles.map(x => `<option value="${esc(x)}" ${x === p.profile ? 'selected' : ''}>${esc(profileName(x))}</option>`).join('')}</select>`) : ''}
     ${p.canIntro ? line(t('opt.intro'), sw(p.intro, 'intro')) : ''}
     ${p.can.tune ? line(t('opt.ultrawide'), sw(p.ultrawide, 'ultrawide')) + line(t('opt.mods', p.modCount), sw(p.mods, 'modsOn')) : ''}`}
@@ -830,7 +831,7 @@ const ACTIONS = {
   onTab: d => { onTab = d.tab; render(); },
   go: d => go(d.page),
   play: () => act('play'),
-  console: d => act('prefs', { seriesS: d.v === 's' }),
+  console: d => act('prefs', S.port?.canPs5Pro ? { seriesS: d.v === 's', ps5Pro: d.v === 'pro' } : { seriesS: d.v === 's' }),
   intro: () => act('prefs', { intro: !S.port.intro }),
   preset: () => act('prefs', { seriesS: S.advice.seriesS }),
   win: d => { call('window', { do: d.do }).catch(() => { }); },
