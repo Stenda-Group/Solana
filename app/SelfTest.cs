@@ -420,6 +420,8 @@ static class SelfTest
         Check("delete: the folder the game is in stays", Ports.RemovalBlocker(root, new[] { game }) == "holds_game" && Ports.RemovalBlocker(game, Array.Empty<string>()) == "holds_game");
         Check("output size: a port without script is told the one chosen, and nothing by default",
             Game.Plan(vodka, new PortPrefs { GameDir = game, Resolution = "2560x1440" }).Env["LARP_RESOLUTION"] == "2560x1440"
+            && Game.Plan(vodka with { Version = "0.9.0" }, new PortPrefs { GameDir = game, Resolution = "5120x1440", Ultrawide = true }).Env is var wide && wide["LARP_RESOLUTION"] == "5120x1440" && !wide.ContainsKey("LARP_ULTRAWIDE")
+            && !Game.Plan(vodka with { Version = "0.8.1" }, new PortPrefs { GameDir = game, Resolution = "5120x1440" }).Env.ContainsKey("LARP_RESOLUTION")
             && !Game.Plan(vodka, wanted).Env.ContainsKey("LARP_RESOLUTION") && !Game.Plan(vodka, new PortPrefs { GameDir = game, Resolution = "1x1" }).Env.ContainsKey("LARP_RESOLUTION"));
         Check("guest: a port without script starts on the lent save's folder",
             Game.Plan(vodka, new PortPrefs { GameDir = game }.OnCoop()).Env["LARP_DATA_DIR"] == Game.CoopDir(vodka) && !Game.Plan(vodka, wanted).Env.ContainsKey("LARP_DATA_DIR"));
@@ -737,10 +739,9 @@ static class SelfTest
             Shaders.Plan(v08, sPrefs).Arguments.EndsWith("--pipelines --console series-s") && Shaders.State(v08, sPrefs, gpu) == "stale"
             && Shaders.Plan(vodka with { Version = "0.7.7" }, sPrefs).Arguments.EndsWith("--pipelines") && Shaders.Plan(v08, prefs).Arguments.EndsWith("--pipelines"),
             Shaders.Plan(v08, sPrefs).Arguments);
-        var darner = Ports.Inspect(Make("darner", "darner.exe"))!;
         var jaxe = Ports.Inspect(Make("jaxe", @"bin\jaxe.exe", "jaxe Launcher.cmd"))!;
-        Check("shaders: Darner preloads in its own window, Jaxe keeps it to its launcher",
-            Shaders.Plan(darner, prefs) is { Window: true, Arguments: "preload" } d && d.Env["DARNER_GAME_DIR"] == @"C:\game" && Shaders.Way(jaxe) == null && Shaders.State(jaxe, prefs, gpu) == "none");
+        Check("shaders: Jaxe keeps it to its launcher",
+            Shaders.Way(jaxe) == null && Shaders.State(jaxe, prefs, gpu) == "none");
 
         long gb = 1024L * 1024 * 1024;
         Check("pc: NVIDIA's driver number is read in Windows' one", PcCheck.NvidiaDriver("32.0.15.7283") == 572.83m && PcCheck.NvidiaDriver("31.0.15.3623") == 536.23m && PcCheck.NvidiaDriver("") == null && PcCheck.NvidiaDriver("10.0.1") == null);
@@ -806,7 +807,7 @@ static class SelfTest
             vodka.Length == 2 && vodka[0].GitHub && vodka[0].Api(true) == "https://api.github.com/repos/skuza-oss/vodka/releases/latest"
             && vodka[1].Api(false) == "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases?limit=12"
             && !larp.GitHub && larp.Web == "https://git.larpcity.xyz/larpcity/larp" && Catalog.Page(Ports.DefById("larpamd")) == ""
-            && Catalog.Page(Ports.DefById("darner")) == "https://git.gtahub.st/TrustNo1/Darner", $"{vodka.Length} {larp.Web}");
+            && Catalog.Sources(Ports.DefById("lmb")) is [{ GitHub: true }], $"{vodka.Length} {larp.Web}");
         var sums = Catalog.ReadSums("646510D49837CAD8B7EFC6ADB5B48A7E1ABCAD36DA95A07BEE05CDE66E6DD7A8  larp-v1.3.1-windows-FULL.zip\r\n8E0461E4868939D031B71E47AA9490D1A5B1C22535F41941280DB9664EA2DA96  larp.exe (Windows NVIDIA)\nnot a line\n"
             + new string('a', 64) + " *vodka-win64.zip\n");
         Check("sources: a release's SHA-256 list is read, both of sha256sum's forms", sums.Count == 3 && sums["larp-v1.3.1-windows-FULL.zip"].StartsWith("646510D4") && sums["vodka-win64.zip"] == new string('a', 64));
@@ -820,27 +821,29 @@ static class SelfTest
             Catalog.Asset(larp, "v1.3.1", files[1], release, _ => list) is { } full && full.digest == new string('b', 64) && full.url == home + "larp-v1.3.1-windows-FULL.zip"
             && Catalog.Asset(larp, "v1.3.1", files[2], release, _ => list) == null && Catalog.Asset(larp, "v1.3.1", files[3], release, _ => list) == null
             && Catalog.Asset(larp, "v1.3.1", files[1], release, _ => throw new IOException("away")) == null);
-        var darner = Catalog.Sources(Ports.DefById("darner"))[0];
-        var alone = JsonSerializer.SerializeToElement(new { tag_name = "v1", assets = new[] { new { name = "darner.exe", size = 48779776L, browser_download_url = "https://git.gtahub.st/TrustNo1/Darner/releases/download/v1/darner.exe" } } });
-        Check("sources: a forge release with no list is taken on its size alone", Catalog.Asset(darner, "v1", alone.GetProperty("assets")[0], alone, _ => throw new IOException("never asked")) is { digest: "", size: 48779776 });
+        var alone = JsonSerializer.SerializeToElement(new { tag_name = "v1.3.1", assets = new[] { File("larp-v1.3.1-windows-FULL.zip") } });
+        Check("sources: a forge release with no list of SHA-256 is refused", Catalog.Asset(larp, "v1.3.1", alone.GetProperty("assets")[0], alone, _ => throw new IOException("never asked")) == null);
         var funk = Catalog.AssetOf(Ports.DefById("funk"), amd);
-        Check("sources: Funk Larp's -amd- archive suits a Radeon only, Darner is its program, Jaxe its zip",
+        Check("sources: Funk Larp's -amd- archive suits a Radeon only, Jaxe is its zip, LarpMoreBetter its whole package",
             funk.IsMatch("funk-larp-v1.6.2-amd-win64.zip") && funk.IsMatch("funk-larp-v1.6.1-win64.zip") && !Catalog.AssetOf(Ports.DefById("funk"), gpu).IsMatch("funk-larp-v1.6.2-amd-win64.zip")
-            && Catalog.AssetOf(Ports.DefById("darner"), gpu).IsMatch("darner.exe") && Catalog.AssetOf(Ports.DefById("jaxe"), amd).IsMatch("jaxe-v2026.12.18.7.zip") && !Catalog.AssetOf(Ports.DefById("jaxe"), amd).IsMatch("jaxe-rx6000-engine.zip")
-            && Fit("darner", gpu) == "ok" && Fit("darner", Catalog.Describe("NVIDIA GeForce GTX 1660", 6144)) == "no" && Fit("jaxe", amd) == "ok" && Fit("jaxe", gpu) == "untested");
-        // Darner: a program alone is its own package, recognised, opened in its own window and told where the game is.
+            && Catalog.AssetOf(Ports.DefById("lmb"), gpu).IsMatch("LarpMoreBetter-0.8.1.zip") && !Catalog.AssetOf(Ports.DefById("lmb"), gpu).IsMatch("LarpMoreBetter-0.8.1-dropin-from-0.8.0.zip") && Catalog.AssetOf(Ports.DefById("jaxe"), amd).IsMatch("jaxe-v2026.12.18.7.zip") && !Catalog.AssetOf(Ports.DefById("jaxe"), amd).IsMatch("jaxe-rx6000-engine.zip")
+            && Fit("lmb", gpu) == "ok" && Fit("lmb", amd) == "experimental" && Fit("jaxe", amd) == "ok" && Fit("jaxe", gpu) == "untested");
         string root = Path.Combine(Path.GetTempPath(), "solana-src-" + Guid.NewGuid().ToString("N"));
         try
         {
             Directory.CreateDirectory(root);
-            string exe = Path.Combine(root, "download.tmp"), target = Path.Combine(root, "Darner");
-            System.IO.File.WriteAllText(exe, "MZ");
-            var offer = new Offer("darner", "Darner", "v1", "nvidia", false, "https://git.gtahub.st/TrustNo1/Darner/releases/download/v1/darner.exe", "", 2, "", true, false);
-            Catalog.UnpackPort(exe, offer, target);
-            var port = Ports.Inspect(target);
-            var plan = port == null ? null : Game.Plan(port, new PortPrefs { GameDir = @"C:\Games\TheGame" });
-            Check("sources: Darner is its program alone, opened in its own window with the game's folder", port is { Kind: "Darner" } && System.IO.File.Exists(Path.Combine(target, "darner.exe"))
-                && plan is { Window: true } && plan.File.EndsWith("darner.exe") && plan.Env["DARNER_GAME_DIR"] == @"C:\Games\TheGame", port?.Kind ?? "not a port");
+            // LarpMoreBetter shares bin\larp.exe with the larp family: its README.txt and its launcher tell it, and its own
+            // version.json comes before Solana's stamp (it is also updated by hand).
+            string lmb = Path.Combine(root, "LMB");
+            Directory.CreateDirectory(Path.Combine(lmb, "bin"));
+            foreach (var f in new[] { "larp-launcher.exe", @"bin\larp.exe", @"bin\larp-znver5.exe" }) System.IO.File.WriteAllText(Path.Combine(lmb, f), "MZ");
+            bool plain = Ports.Inspect(lmb) is { Kind: "larp" };
+            System.IO.File.WriteAllText(Path.Combine(lmb, "README.txt"), "LarpMoreBetter - Quick Start & Upgrade Guide\n");
+            System.IO.File.WriteAllText(Path.Combine(lmb, @"bin\version.json"), "{\n  \"version\": \"0.8.1\",\n  \"compat_version\": \"v0.8.0\"\n}");
+            Ports.WriteStamp(lmb, "lmb", "v0.8.0");
+            Check("sources: LarpMoreBetter is told from the other larps, says its version and opens its own launcher", plain && Ports.Inspect(lmb) is { Kind: "LarpMoreBetter", Version: "0.8.1", Script: false } b
+                && Game.Plan(b, new PortPrefs()) is { Window: true } bp && bp.File.EndsWith("larp-launcher.exe") && Ports.ModsDir(b) == Path.Combine(lmb, "bin", "mods")
+                && Ports.ProcessNames.Contains("larp-znver5"), Ports.Inspect(lmb)?.ToString() ?? "not a port");
             string jaxe = Path.Combine(root, "Jaxe");
             Directory.CreateDirectory(Path.Combine(jaxe, "bin"));
             System.IO.File.WriteAllText(Path.Combine(jaxe, "bin", "jaxe.exe"), "MZ");

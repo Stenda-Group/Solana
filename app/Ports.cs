@@ -53,17 +53,18 @@ static class Ports
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
         new("vodka", "VODKA", "skuza-oss/vodka|git.gtahub.st/skuza/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
+        // LarpMoreBetter (larp-more-better, on git.gtahub.st with a GitHub mirror): "Run larp-launcher.exe", which picks
+        // bin\larp.exe or bin\larp-znver5.exe (AMD Zen 5) and keeps every choice in lmb.toml; saves in data\. The mirror
+        // is the one asked: GTAHub holds the same archive cut in four pieces, GitHub whole and with its SHA-256.
+        // shortcut: opened through its own launcher, never run by us; its shader cache (%LOCALAPPDATA%\larp-epoch3-frontier,
+        // which larp-frontier shares) is left to its own Tools page. Multiplayer: open on its loader's source, not played.
+        new("lmb", "LarpMoreBetter", "larp-more-better/larp-more-better", new[] { @"bin\larp.exe" }, "entry", null, "larp-launcher.exe",
+            new[] { "larp", "larp-znver5" }, true, new[] { "data" }, null),
         // larp-amd (a fork of the CNF build): its README says to unpack it and open launcher.cmd, and its release
         // notes name data\, cache\, game-dir.txt, options.ini, launcher.ini and controls.ini as the user's.
         // shortcut: opened through its own launcher, its package's scripts were not read; multiplayer not tried on it.
         new("larpamd", "larp-amd", "", new[] { @"bin\larp.exe" }, "entry", null, "launcher.cmd",
             new[] { "larp" }, false, new[] { "data" }, "game-dir.txt"),
-        // Darner (git.gtahub.st/TrustNo1/Darner): its release is darner.exe alone; "Started with nothing after its name,
-        // darner looks for game_scarlett_master.exe beside itself (else in the folder DARNER_GAME_DIR names)", asks its
-        // first-start questions in its own window and keeps its settings in its F1 menu.
-        // shortcut: opened as its guide says, never run by us; multiplayer not tried on it.
-        new("darner", "Darner", "git.gtahub.st/TrustNo1/Darner", new[] { "darner.exe" }, "entry", null, "darner.exe",
-            new[] { "darner" }, false, new[] { @"%LOCALAPPDATA%\darner\data" }, null),
         // Jaxe (JaxeMaster/Jaxe): "Unpack into a new folder, run jaxe Launcher.cmd"; saves in %LOCALAPPDATA%\jaxe\data.
         // shortcut: opened through its own launcher, never run by us; multiplayer not tried on it.
         new("jaxe", "Jaxe", "JaxeMaster/Jaxe", new[] { @"bin\jaxe.exe" }, "entry", null, "jaxe Launcher.cmd",
@@ -106,6 +107,7 @@ static class Ports
             bool match = def.Id == stamped || def.Id switch
             {
                 "funk" => File.Exists(Path.Combine(folder, def.Script!)),
+                "lmb" => head.StartsWith("LarpMoreBetter") && File.Exists(Path.Combine(folder, def.Entry!)),
                 "larpamd" => File.Exists(Path.Combine(folder, def.Entry!)),  // launcher.cmd: no other larp has one
                 "bayside" => Path.GetFileName(folder).Contains("bayside", StringComparison.OrdinalIgnoreCase),  // unpacked by hand: BaysideVI-v4.0.0-win64
                 "larpcity" => head.Contains("LarpCity"),
@@ -125,6 +127,9 @@ static class Ports
     {
         try
         {
+            // LarpMoreBetter says it itself, and is also updated by hand (its "dropin" archives): before our stamp.
+            string own = Path.Combine(folder, @"bin\version.json");
+            if (def.Id == "lmb" && File.Exists(own) && Regex.Match(File.ReadAllText(own), @"""version""\s*:\s*""v?([\w.-]{1,40})""") is { Success: true } l) return l.Groups[1].Value;
             string stamp = Path.Combine(folder, Stamp);
             // "v0.7.5" and larp-amd's "amd-4.7.4" are shown as their number.
             if (File.Exists(stamp) && Regex.Match(File.ReadAllText(stamp), @"""tag""\s*:\s*""(?:v|amd-)?([\w.-]{1,40})""") is { Success: true } s) return s.Groups[1].Value;

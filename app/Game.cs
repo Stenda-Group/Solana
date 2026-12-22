@@ -25,11 +25,8 @@ static class Game
             // What its author tells people to double-click, in its own window: the port asks and reports there.
             string entry = Path.Combine(port.Folder, port.Def.Entry!);
             if (!File.Exists(entry)) throw new AppError("no_launcher", port.Def.Entry!);
-            // Darner is told where the game is this way (its setup guide); the others ask in their own launcher.
-            var given = new Dictionary<string, string>();
-            if (port.Def.Id == "darner" && prefs.GameDir.Length > 0) given["DARNER_GAME_DIR"] = prefs.GameDir;
             return entry.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
-                ? new LaunchPlan(entry, "", port.Folder, given, port.Def.Entry!) { Window = true }
+                ? new LaunchPlan(entry, "", port.Folder, new(), port.Def.Entry!) { Window = true }
                 : new LaunchPlan(Path.Combine(Environment.SystemDirectory, "cmd.exe"), $"/c \"\"{entry}\"\"", port.Folder, new(), port.Def.Entry!) { Window = true };
         }
         if (port.Script)
@@ -54,8 +51,10 @@ static class Game
             if (Directory.Exists(Path.Combine(home, folder))) env[variable] = Path.Combine(home, folder);
         if (prefs.FgBackend == "streamline") env["LARP_FG_BACKEND"] = "streamline";
         if (!prefs.Mods) env["LARP_NO_MODS"] = "1";
-        if (Ultrawide(port, prefs)) env["LARP_ULTRAWIDE"] = "1";
-        if (Resolutions.Contains(prefs.Resolution)) env["LARP_RESOLUTION"] = prefs.Resolution;
+        bool sized = Resolutions(port).Contains(prefs.Resolution);
+        if (sized) env["LARP_RESOLUTION"] = prefs.Resolution;
+        // VODKA 0.9.0's launcher no longer asks for both: "Only Auto can delegate the display size" to VI-Ultrawide.
+        if (Ultrawide(port, prefs) && !(sized && Vodka09(port))) env["LARP_ULTRAWIDE"] = "1";
         if (prefs.Coop) env["LARP_DATA_DIR"] = CoopDir(port);
         string unlocker = Path.Combine(home, "mfg", "MFGUnlocker.dll");
         if (prefs.MfgUnlocker && File.Exists(unlocker)) env["LARP_MFG_UNLOCKER"] = unlocker;
@@ -69,8 +68,16 @@ static class Game
     // VODKA draws 16:9 between black bars unless told to take the monitor's own shape (its built-in VI-Ultrawide);
     // LarpCity does it by itself.
     // The output sizes a port without script takes (LarpCity keeps its own list in settings.ini).
-    // shortcut: the list written in vodka.exe 0.7.0, whose settings.ini has no such line; to read again when VODKA changes it.
-    public static readonly string[] Resolutions = { "3840x2400", "3840x2160", "3440x1440", "2560x1600", "2560x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1280x800", "1280x720" };
+    // shortcut: the lists written in vodka.exe 0.7.0 and 0.9.0, whose settings.ini has no such line; to read again when
+    // VODKA changes them. BaysideVI (VODKA 0.7.3 underneath) keeps the first.
+    public static string[] Resolutions(PortInfo port) => Vodka09(port) ? Sizes09 : Sizes07;
+    static bool Vodka09(PortInfo port) => port.Def.Id == "vodka" && Ports.VersionKey(port.Version) >= new Version(0, 9, 0);
+    static readonly string[] Sizes09 =
+    {
+        "5120x2160", "5120x1440", "3840x2400", "3840x2160", "3840x1600", "3840x1080", "3440x1440", "2880x1920", "2880x1800", "2560x1600", "2560x1440", "2560x1080",
+        "2160x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1600x1200", "1600x900", "1440x1080", "1440x900", "1280x960", "1280x800", "1280x720",
+    };
+    static readonly string[] Sizes07 = { "3840x2400", "3840x2160", "3440x1440", "2560x1600", "2560x1440", "1920x1200", "1920x1080", "1680x1050", "1664x936", "1280x800", "1280x720" };
 
     // A multiplayer game is played on Solana's reference save, in a data folder of its own: the player's saves are
     // never touched, and the folder is deleted when the game stops. Beside the script for a port started by one (its script names a

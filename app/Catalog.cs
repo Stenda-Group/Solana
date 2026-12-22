@@ -110,9 +110,9 @@ static class Catalog
         "victory" => gpu.Vendor == "amd" ? "ok" : gpu.Vendor == "nvidia" ? "experimental" : "untested",
         "clancy" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
         "funk" => gpu.Rtx ? "ok" : "untested",
-        // Darner's setup guide: a card with ray tracing is required (it stops at the start without), DLSS on an RTX,
-        // FSR on the others.
-        "darner" => gpu.Rtx ? "ok" : gpu.Vendor == "nvidia" ? "no" : "untested",
+        // LarpMoreBetter 0.8: made on NVIDIA RTX (DLSS, Ray Reconstruction); FSR and XeSS are in its package and its
+        // guides carry Radeon and Arc fixes, but promise nothing on them.
+        "lmb" => gpu.Rtx ? "ok" : gpu.Vendor is "amd" or "intel" ? "experimental" : "untested",
         // Jaxe: "tuned for AMD Radeon cards (RX 6000 and newer)", with an NVIDIA profile in its launcher.
         "jaxe" => gpu.Vendor == "amd" ? (Regex.Match(gpu.Name, @"\bRX\s*(\d)\d{3}\b", RegexOptions.IgnoreCase) is { Success: true } j && j.Groups[1].Value[0] >= '6' ? "ok" : "untested") : "untested",
         "larpamd" => gpu.Rtx || (gpu.Vendor == "intel" && Regex.IsMatch(gpu.Name, @"\bArc\b", RegexOptions.IgnoreCase)) ? "ok"
@@ -133,7 +133,7 @@ static class Catalog
         "funk" => gpu.Vendor == "amd" ? @"\Afunk-larp-v[\w.]+?(-amd)?-win64\.zip\z" : @"\Afunk-larp-v[\w.]+-win64\.zip\z",
         "larpamd" => @"\Alarp-amd-[\d.]+\.zip\z",
         "bayside" => @"\ABaysideVI-v([4-9]|\d\d)\.[\d.]+-win64\.zip\z",  // from 4.0.0: before, it was larp-amd's layout
-        "darner" => @"\Adarner\.exe\z",  // its releases are the program alone
+        "lmb" => @"\ALarpMoreBetter-[\d.]+\.zip\z",  // not the "-dropin-from-..." one, which is no whole package
         "jaxe" => @"\Ajaxe-v[\d.]+\.zip\z",
         _ => @"\A\z",
     }, RegexOptions.IgnoreCase);
@@ -141,7 +141,7 @@ static class Catalog
     // The order the page shows them in. Left out since December 2026: larp-amd (closed with GitHub's copy of
     // LarpCity, published nowhere else) and VIctory Bogdy (now a split archive behind its own launcher); a folder
     // of theirs already on the PC is still recognised and started.
-    public static readonly string[] Listed = { "larpcity", "vodka", "darner", "clancy", "funk", "jaxe", "bayside" };
+    public static readonly string[] Listed = { "larpcity", "vodka", "lmb", "clancy", "funk", "jaxe", "bayside" };
 
     // Where a family publishes: GitHub ("owner/name") or a forge of its own ("host/owner/name": Forgejo, where the
     // projects went when GitHub closed LarpCity and its forks in December 2026). Several, apart by '|', are asked
@@ -336,9 +336,7 @@ static class Catalog
     }
 
     // The same on a forge, which computes nothing: the SHA-256 is the one the release lists for the file
-    // (SHA256SUMS.txt beside it). A file its list does not name is refused.
-    // shortcut: a release with no list at all (Darner publishes its program alone) is taken on its size and the
-    // forge's HTTPS, digest ""; to tighten the day such a project publishes a list.
+    // (SHA256SUMS.txt beside it). A file its list does not name, or a release with no list, is refused.
     internal static (string url, string digest, long size)? Asset(Source source, string tag, JsonElement asset, JsonElement release, Func<string, string>? read = null)
     {
         if (source.GitHub) return Asset(source.Path, tag, asset);
@@ -348,7 +346,7 @@ static class Catalog
         if (url != home + name || size is <= 0 or > 1024L * 1024 * 1024) return null;
         var list = release.GetProperty("assets").EnumerateArray().FirstOrDefault(a => Regex.IsMatch(a.GetProperty("name").GetString() ?? "", @"sha256.*\.txt\z", RegexOptions.IgnoreCase)
             && a.GetProperty("browser_download_url").GetString() == home + a.GetProperty("name").GetString());
-        if (list.ValueKind == JsonValueKind.Undefined) return (url, "", size);
+        if (list.ValueKind == JsonValueKind.Undefined) return null;
         string text;
         try { text = (read ?? Text)(list.GetProperty("browser_download_url").GetString()!); }
         catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or OperationCanceledException) { return null; }
@@ -398,7 +396,7 @@ static class Catalog
             if (percent != last) progress(last = percent);
         }
         Activity.Note("download", new { url, size, complete = total == size });
-        if (total != size || (digest.Length > 0 && !Convert.ToHexString(hash.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase)))
+        if (total != size || !Convert.ToHexString(hash.GetHashAndReset()).Equals(digest, StringComparison.OrdinalIgnoreCase))
             throw new AppError("download", "the file is not the one published");
     }
 
@@ -429,15 +427,6 @@ static class Catalog
         }
     }
 
-    // A release that is the program alone (Darner: darner.exe, no archive) is its own package.
-    internal static void UnpackPort(string file, Offer offer, string target)
-    {
-        string name = Path.GetFileName(new Uri(offer.Url).LocalPath);
-        if (!name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) { Extract(file, target); return; }
-        Directory.CreateDirectory(target);
-        File.Copy(file, Files.Guarded(target, name));
-    }
-
     // Downloads the port into a new folder under parent and returns that folder.
     public static string Install(Offer offer, string parent, Action<int> progress)
     {
@@ -449,7 +438,7 @@ static class Catalog
         {
             Download(offer.Url, offer.Digest, offer.Size, zip, progress);
             progress(100);
-            UnpackPort(zip, offer, target);
+            Extract(zip, target);
         }
         finally { File.Delete(zip); }
         if (Ports.Inspect(target) == null) throw new AppError("archive", "no port inside");
@@ -698,6 +687,7 @@ static class Catalog
         "data", "cache", "logs", "mods", "options.ini", "controls.ini", "settings.ini", "game-dir.txt", "game-folder.txt", "user.ps1", "user.env", Ports.Stamp,
         "launcher.ini", @"bin\controls.ini",  // larp-amd: its launcher's choices, and the keys it also reads beside larp.exe
         @"bin\bindings.ini",  // Jaxe: the keys the player set
+        "lmb.toml",  // LarpMoreBetter: every choice of its launcher and of its F10 menu
     };
     static bool Owned(string name) => UserOwned.Contains(name.Split('\\')[0]) || UserOwned.Contains(name);
 
@@ -710,12 +700,12 @@ static class Catalog
         {
             // Everything is downloaded and unpacked before the first file of the port is touched.
             Download(offer.Url, offer.Digest, offer.Size, zip, leaving == null ? progress : p => progress(p / 2));
-            UnpackPort(zip, offer, stage);
+            Extract(zip, stage);
             if (Ports.Inspect(stage) == null) throw new AppError("archive", "no port inside");
             if (leaving != null)
             {
                 Download(leaving.Url, leaving.Digest, leaving.Size, old, p => progress(50 + p / 2));
-                UnpackPort(old, leaving, old + ".d");
+                Extract(old, old + ".d");
             }
             Lay(port.Folder, stage, backup, leaving == null ? null : old + ".d");
         }

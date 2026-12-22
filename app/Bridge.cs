@@ -116,7 +116,7 @@ sealed partial class Bridge
                         if (m["intro"] is { } i) prefs.Intro = i.GetValue<bool>();
                         if (m["mods"] is { } mods) prefs.Mods = mods.GetValue<bool>();
                         if (m["profile"]?.GetValue<string>() is { } profile && Ports.Profiles(current).Contains(profile, StringComparer.OrdinalIgnoreCase)) prefs.Profile = profile;
-                        if (m["resolution"]?.GetValue<string>() is { } size && (size == "default" || Game.Resolutions.Contains(size))) prefs.Resolution = size;
+                        if (m["resolution"]?.GetValue<string>() is { } size && (size == "default" || Game.Resolutions(current).Contains(size))) prefs.Resolution = size;
                         if (m["streamBudget"]?.GetValue<string>() is { } budget && (budget == "default" || (int.TryParse(budget, out int mb) && mb is > 0 and <= 9_999_999))) prefs.StreamBudget = budget;
                     }
                     _s.Save();
@@ -1028,7 +1028,7 @@ sealed partial class Bridge
                 gameDir, gameDirOk = Ports.GameDirValid(gameDir) || port.Def.Launch == "entry", profiles,
                 canSeriesS = !port.Script || switches.Contains("SeriesS"), canIntro = !port.Script || switches.Contains("Intro"),
                 seriesS = prefs.SeriesS, canPs5Pro = port.Def.Vodka, ps5Pro = port.Def.Vodka && !prefs.SeriesS && Config(port).IsPs5Pro(), intro = prefs.Intro, profile = prefs.Profile, streamBudget = prefs.StreamBudget,
-                outputSize = prefs.Resolution, outputSizes = Game.Resolutions,
+                outputSize = prefs.Resolution, outputSizes = Game.Resolutions(port),
                 ultrawide = Game.ReadsUltrawide(port) ? Game.Ultrawide(port, prefs) : File.Exists(Catalog.UltrawideDll(port)), ultrawideBuiltIn = Game.ReadsUltrawide(port),
                 mods = prefs.Mods, modCount = Mods.List(Ports.ModsDir(port)).Count(f => f.On),
                 updatable = Updatable(port), canRuntimes = Catalog.RuntimesMissing(port),

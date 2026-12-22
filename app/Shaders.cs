@@ -8,16 +8,14 @@ namespace Solana;
 //     which prints "PROGRESS <done>/<total>"; stopping it is safe, what is done is kept.
 //   a port whose launch script has a -Preload switch (Funk Larp: 0 done, 2 failed, 3 incomplete): the script, with it;
 //   LarpCity: "LARP_PRELOAD=1" on a normal start makes the pipelines the earlier games listed, then leaves; its
-//     script clears every LARP_* variable, so it goes through a copy of the script (as another data folder does);
-//   Darner: "darner preload", in its own window.
-// Clancy and Jaxe do it in their own launcher. All but VODKA only know what an earlier game has shown them.
+//     script clears every LARP_* variable, so it goes through a copy of the script (as another data folder does).
+// Clancy, Jaxe and LarpMoreBetter do it in their own launcher. All but VODKA only know what an earlier game has shown them.
 static class Shaders
 {
     const string PreloadScript = @"bin\launch-preload.ps1";
 
     public static string? Way(PortInfo port) =>
         port.Def.Vodka ? "vodka"
-        : port.Def.Id == "darner" ? "darner"
         : port.Script && Ports.ScriptSwitches(port).Contains("Preload") ? "switch"
         : port.Script && port.Def.Profiles ? "larp"
         : null;
@@ -62,8 +60,6 @@ static class Shaders
                 if (Directory.Exists(Path.Combine(home, "shader-replace"))) env["LARP_SHADER_REPLACE"] = Path.Combine(home, "shader-replace");
                 string console = AsSeriesS(port, prefs) ? " --console series-s" : "";
                 return new LaunchPlan(port.Core, $"prepare-shaders \"{dir}\" --pipelines{console}", home, env, $"{Path.GetFileName(port.Core)} prepare-shaders --pipelines{console}");
-            case "darner":
-                return new LaunchPlan(port.Core, "preload", port.Folder, new() { ["DARNER_GAME_DIR"] = dir }, "darner.exe preload") { Window = true };
             case "switch":
             case "larp":
                 bool own = Way(port) == "switch";
@@ -99,8 +95,11 @@ static class Shaders
     {
         var plan = Plan(port, prefs);
         if (Way(port) == "larp") Files.WriteText(Files.Guarded(port.Folder, PreloadScript), PreloadCopy(File.ReadAllText(port.ScriptPath)));
-        var info = new ProcessStartInfo(plan.File, plan.Arguments) { WorkingDirectory = plan.WorkingDirectory, UseShellExecute = false };
-        if (!plan.Window) (info.CreateNoWindow, info.RedirectStandardOutput, info.RedirectStandardError, info.RedirectStandardInput) = (true, true, true, true);
+        var info = new ProcessStartInfo(plan.File, plan.Arguments)
+        {
+            WorkingDirectory = plan.WorkingDirectory, UseShellExecute = false, CreateNoWindow = true,
+            RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+        };
         // VODKA writes UTF-8 (a folder's accents); a script writes in the console's own code page.
         if (Way(port) == "vodka") info.StandardOutputEncoding = info.StandardErrorEncoding = System.Text.Encoding.UTF8;
         foreach (var (k, v) in plan.Env) info.Environment[k] = v;
@@ -116,12 +115,9 @@ static class Shaders
         proc.ErrorDataReceived += (_, e) => Line(e.Data);
         if (!proc.Start()) throw new AppError("no_launcher");
         started(proc);
-        if (!plan.Window)
-        {
-            proc.StandardInput.Close();
-            proc.BeginOutputReadLine();
-            proc.BeginErrorReadLine();
-        }
+        proc.StandardInput.Close();
+        proc.BeginOutputReadLine();
+        proc.BeginErrorReadLine();
         proc.WaitForExit();
         return proc.ExitCode;
     }

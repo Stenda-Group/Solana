@@ -41,9 +41,9 @@ Pick a port, press Play, invite a friend. One file, no install, five languages.<
 |---|---|---|
 | [LarpCity](https://git.larpcity.xyz/larpcity/larp) | The most followed port, a full package | ✅ |
 | [VODKA](https://github.com/skuza-oss/vodka) | Focused on frame rate: NVIDIA RTX, AMD Radeon experimental | ✅ |
+| [LarpMoreBetter](https://git.gtahub.st/larp-more-better/larp-more-better) | The advances of several ports in one, with its own launcher and presets | ✅ new |
 | [Clancy](https://github.com/ka1qux/clancy-larp) | NVIDIA, AMD and Intel, with its own launcher | ✅ new |
 | [Funk Larp](https://github.com/funkyraptorzz/funk-larp) | Tuned on a GeForce RTX | ✅ new |
-| [Darner](https://git.gtahub.st/TrustNo1/Darner) | A single program built for smoothness, needs a card with ray tracing | not yet |
 | [Jaxe](https://github.com/JaxeMaster/Jaxe) | Tuned for AMD Radeon RX 6000 and newer, with its own launcher | not yet |
 | [BaysideVI](https://github.com/Micuks/BaysideVI) | VODKA with fixes for the AMD Radeon RX 9000 | ✅ new |
 
@@ -113,7 +113,7 @@ unchanged. Only the host can choose to share equipment with everyone. Changing t
 - **Controls.** Rebind any key or mouse button, add a second one, or remove it.
 - **Mods.** Add, switch off and remove `.dll` and `.asi` mods.
 - **Launch.** Game folder, Xbox Series X or S preset, intro videos, ultrawide, data profile.
-- **Health.** Shaders prepared before you play (VODKA, BaysideVI, LarpCity, Funk Larp, Darner), with their state on the
+- **Health.** Shaders prepared before you play (VODKA, BaysideVI, LarpCity, Funk Larp), with their state on the
   home page; what this PC has that the ports depend on (driver, page file, memory, disk, programs in the way); and,
   when the game stops on an error, what its last lines say about the cause.
 
