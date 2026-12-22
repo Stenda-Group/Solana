@@ -22,8 +22,12 @@ static class SelfTest
         try { action(); return null; } catch (AppError e) { return e.Code; }
     }
 
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    static extern uint SetErrorMode(uint mode);
+
     public static int Run(string report)
     {
+        SetErrorMode(1);  // SEM_FAILCRITICALERRORS: a fake program (two letters, "MZ") must fail, not open a Windows box that waits for a click
         string root = Path.Combine(Path.GetTempPath(), $"solana-selftest-{Guid.NewGuid():N}");
         string? real = Environment.GetEnvironmentVariable("SOLANA_TEST_PORT");
         try
@@ -170,12 +174,12 @@ static class SelfTest
     // version the port was before, and what an older version laid over a newer one takes out.
     static void Versions(string root)
     {
-        var vodka = Ports.DefById("vodka");
+        var vodka = Ports.DefById("vodka") with { Repo = "owner/vodka" };  // the GitHub form of a feed
         var gpu = Catalog.Describe("NVIDIA GeForce RTX 5070 Ti", 16303);
         string Fit(string id, Gpu g) => Catalog.Fit(Ports.DefById(id), g);
         string sha = "sha256:" + new string('a', 64);
         object Asset(string tag, string name, string? digest, string? url = null) =>
-            new { name, size = 1000, digest, browser_download_url = url ?? $"https://github.com/skuza-oss/vodka/releases/download/{tag}/{name}" };
+            new { name, size = 1000, digest, browser_download_url = url ?? $"https://github.com/owner/vodka/releases/download/{tag}/{name}" };
         object Release(string tag, bool draft, bool pre, params object[] assets) => new { tag_name = tag, draft, prerelease = pre, published_at = "2026-12-14T10:00:00Z", assets };
         var feed = System.Text.Json.JsonDocument.Parse(System.Text.Json.JsonSerializer.Serialize(new[]
         {
@@ -803,11 +807,16 @@ static class SelfTest
         var amd = Catalog.Describe("AMD Radeon RX 9070 XT", 16304);
         var vodka = Catalog.Sources(Ports.DefById("vodka"));
         var larp = Catalog.Sources(Ports.DefById("larpcity"))[0];
-        Check("sources: GitHub first then its mirror for VODKA, LarpCity on its own forge, larp-amd nowhere",
-            vodka.Length == 2 && vodka[0].GitHub && vodka[0].Api(true) == "https://api.github.com/repos/skuza-oss/vodka/releases/latest"
+        Check("sources: VODKA on its own forge then its mirror, LarpCity on its own forge, larp-amd nowhere",
+            vodka.Length == 2 && vodka[0].Api(true) == "https://git.vodka.build/api/v1/repos/skuza/vodka/releases/latest"
             && vodka[1].Api(false) == "https://git.gtahub.st/api/v1/repos/skuza/vodka/releases?limit=12"
             && !larp.GitHub && larp.Web == "https://git.larpcity.xyz/larpcity/larp" && Catalog.Page(Ports.DefById("larpamd")) == ""
             && Catalog.Sources(Ports.DefById("lmb")) is [{ GitHub: true }], $"{vodka.Length} {larp.Web}");
+        Offer Package(string id, string url) => new(id, id, "v1", "nvidia", false, url, "", 1, "", true, false);
+        const string own = "https://git.vodka.build/skuza/vodka/releases/download/v1/vodka-win64.zip", mirror = "https://git.gtahub.st/skuza/vodka/releases/download/v1/vodka-win64.zip";
+        Check("sources: VODKA's package is taken from its mirror, then from its own forge; a family with one place is asked there only",
+            Catalog.PackageUrls(Package("vodka", own)).SequenceEqual(new[] { mirror, own }) && Catalog.PackageUrls(Package("vodka", mirror)).SequenceEqual(new[] { mirror })
+            && Catalog.PackageUrls(Package("larpcity", "https://git.larpcity.xyz/a.zip")).Length == 1);
         var sums = Catalog.ReadSums("646510D49837CAD8B7EFC6ADB5B48A7E1ABCAD36DA95A07BEE05CDE66E6DD7A8  larp-v1.3.1-windows-FULL.zip\r\n8E0461E4868939D031B71E47AA9490D1A5B1C22535F41941280DB9664EA2DA96  larp.exe (Windows NVIDIA)\nnot a line\n"
             + new string('a', 64) + " *vodka-win64.zip\n");
         Check("sources: a release's SHA-256 list is read, both of sha256sum's forms", sums.Count == 3 && sums["larp-v1.3.1-windows-FULL.zip"].StartsWith("646510D4") && sums["vodka-win64.zip"] == new string('a', 64));

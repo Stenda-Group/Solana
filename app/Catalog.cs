@@ -29,7 +29,7 @@ sealed record Offer(string Id, string Name, string Tag, string Variant, bool Pre
 // Nothing here is the launcher's opinion: the rules are the projects' own (their README and release notes).
 //   LarpCity (larpcity/larp): one FULL archive per card family - NVIDIA in the stable release, AMD beside it,
 //     Intel Arc as a test pre-release. "series-s for 8-12 GB of video memory, series-x for 16 GB and more."
-//   VODKA (skuza-oss/vodka): "built and tested on NVIDIA only", a GeForce RTX is required.
+//   VODKA (git.vodka.build/skuza/vodka): "built and tested on NVIDIA only", a GeForce RTX is required.
 //   CNF's original larp publishes source code only: there is nothing to download, it is only detected.
 static class Catalog
 {
@@ -145,7 +145,7 @@ static class Catalog
 
     // Where a family publishes: GitHub ("owner/name") or a forge of its own ("host/owner/name": Forgejo, where the
     // projects went when GitHub closed LarpCity and its forks in December 2026). Several, apart by '|', are asked
-    // in that order: VODKA names git.gtahub.st as its mirror "when GitHub is down".
+    // in that order: VODKA is on its own forge since GitHub closed it (22 December 2026), GTAHub keeps a mirror.
     internal sealed record Source(string Host, string Path)
     {
         public bool GitHub => Host == "github.com";
@@ -375,6 +375,20 @@ static class Catalog
 
     // ---------------------------------------------------------------- download and install
 
+    // Where a package is taken from: the family's mirrors, then the place that announced it. VODKA's own forge gave
+    // 7 KB/s the day GitHub closed the project, its mirror 12 MB/s; whoever sends it, the SHA-256 is the announced one.
+    internal static string[] PackageUrls(Offer offer) => Sources(Ports.DefById(offer.Id)).Skip(1)
+        .Select(s => $"{s.Web}/releases/download/{offer.Tag}/{offer.Url[(offer.Url.LastIndexOf('/') + 1)..]}").Append(offer.Url).Distinct().ToArray();
+
+    static void Download(Offer offer, string destination, Action<int> progress)
+    {
+        var urls = PackageUrls(offer);
+        foreach (var url in urls[..^1])
+            try { Download(url, offer.Digest, offer.Size, destination, progress); return; }
+            catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or OperationCanceledException) { File.Delete(destination); }
+        Download(urls[^1], offer.Digest, offer.Size, destination, progress);
+    }
+
     public static void Download(string url, string digest, long size, string destination, Action<int> progress, int minutes = 30)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(minutes));
@@ -436,7 +450,7 @@ static class Catalog
         string zip = Path.Combine(Path.GetTempPath(), $"solana-{Guid.NewGuid():N}.zip");
         try
         {
-            Download(offer.Url, offer.Digest, offer.Size, zip, progress);
+            Download(offer, zip, progress);
             progress(100);
             Extract(zip, target);
         }
@@ -699,7 +713,7 @@ static class Catalog
         try
         {
             // Everything is downloaded and unpacked before the first file of the port is touched.
-            Download(offer.Url, offer.Digest, offer.Size, zip, leaving == null ? progress : p => progress(p / 2));
+            Download(offer, zip, leaving == null ? progress : p => progress(p / 2));
             Extract(zip, stage);
             if (Ports.Inspect(stage) == null) throw new AppError("archive", "no port inside");
             if (leaving != null)

@@ -51,7 +51,7 @@ static class Ports
         // shortcut: its 3.0.0 was built on larp-amd, another layout: not offered (AssetOf). Never run by us.
         new("bayside", "BaysideVI", "Micuks/BaysideVI", new[] { "vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
-        new("vodka", "VODKA", "skuza-oss/vodka|git.gtahub.st/skuza/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
+        new("vodka", "VODKA", "git.vodka.build/skuza/vodka|git.gtahub.st/skuza/vodka", new[] { "vodka.exe", @"bin\vodka.exe" }, "program", null, null,
             new[] { "vodka" }, true, new[] { @"%LOCALAPPDATA%\larp\data" }, null),
         // LarpMoreBetter (larp-more-better, on git.gtahub.st with a GitHub mirror): "Run larp-launcher.exe", which picks
         // bin\larp.exe or bin\larp-znver5.exe (AMD Zen 5) and keeps every choice in lmb.toml; saves in data\. The mirror
