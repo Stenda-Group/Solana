@@ -8,7 +8,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>Solana</AssemblyName>
     <RootNamespace>Solana</RootNamespace>
-    <Version>0.9.1</Version>
+    <Version>0.9.2</Version>
     <Product>Solana</Product>
     <Description>Launcher for the community PC ports</Description>
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
@@ -34,7 +34,7 @@
     <EmbeddedResource Include="wwwroot\**\*" LogicalName="www/%(RecursiveDir)%(Filename)%(Extension)" />
   </ItemGroup>
 
-  <!-- The Discord card's plugin, put into the port's mods folder (PresenceMod): built by tools\build.ps1 into mods\. -->
+  <!-- The plugins put into the port's mods folder (PresenceMod): built by tools\build-presence.ps1 into mods\. -->
   <ItemGroup>
     <EmbeddedResource Include="..\mods\*" LogicalName="mods/%(Filename)%(Extension)" />
   </ItemGroup>

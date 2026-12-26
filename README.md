@@ -67,6 +67,7 @@ the game really runs on until the setup is done.
   your card, and every setting the port offers, described by the port itself and searchable.
 - **Mods.** Add, switch off and remove `.dll` and `.asi` mods.
 - **Launch.** Game folder, Xbox Series X, Series S or PS5 Pro preset, intro videos, output size and ultrawide.
+  On LarpMoreBetter 0.9 a small plugin spreads the HUD, the pause menu and the map over a wide screen.
 - **Health.** Shaders prepared before you play (Vodka Continued, Tequila, BaysideVI), with their state on the
   home page; what this PC has that the ports depend on (driver, page file, memory, disk, programs in the way); and,
   when the game stops on an error, what its last lines say about the cause.
@@ -91,7 +92,7 @@ the game really runs on until the setup is done.
 ## For developers
 
 .NET 9 SDK on Windows. `tools\build.ps1` builds `dist\Solana.exe`, and `dist\Solana.exe --self-test report.txt`
-checks it. The app is in `app/`, the Discord card's game plugin in `plugin/` (`tools\build-presence.ps1`). Solana's site and its API are not part of this repository.
+checks it. The app is in `app/`, the game plugins (Discord card, LarpMoreBetter ultrawide) in `plugin/` (`tools\build-presence.ps1`). Solana's site and its API are not part of this repository.
 
 ## License
 

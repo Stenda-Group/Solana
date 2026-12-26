@@ -266,6 +266,18 @@ static class SelfTest
         PresenceMod.Set(port, false);
         Check("discord card: its plugin comes with ViceHook, and ViceHook steps aside with it unless another .asi needs it",
             put && aside && File.Exists(Path.Combine(mods, "ViceHook.dll")) && !File.Exists(Path.Combine(mods, "ViceHook.dll.off")) && !File.Exists(Path.Combine(mods, "SolanaPresence.asi")), $"{put} {aside}");
+        var lmb = new PortInfo(port.Folder, "LarpMoreBetter", "0.9.0", Path.Combine(port.Folder, "larp.exe"));
+        string wide = Path.Combine(Ports.ModsDir(lmb), "SolanaWide.asi"), toml = Path.Combine(port.Folder, "lmb.toml");
+        File.WriteAllText(toml, "[graphics.game]\nhud_placement = \"screen edges\"\nhud_scale = 1.0\n");
+        PresenceMod.SetWide(lmb, true);
+        bool laid = File.Exists(wide) && File.ReadAllText(toml) == "[graphics.game]\nhud_placement = \"centered\"\nhud_scale = 1.0\n";
+        PresenceMod.SetWide(lmb, false);
+        bool off = !File.Exists(wide) && File.Exists(wide + ".off");
+        PresenceMod.SetWide(lmb, true);
+        Check("ultrawide: LarpMoreBetter 0.9 gets its plugin and a centered HUD, and it steps aside when off",
+            laid && off && File.Exists(wide) && !File.Exists(wide + ".off") && lmb.WideByMod && !port.WideByMod
+            && !(lmb with { Core = Path.Combine(port.Folder, "bin", "larp.exe") }).WideByMod, $"{laid} {off}");
+        File.Delete(toml);
         Check("session: a token is kept unreadable and comes back", Api.Unprotect(Api.Protect("abc123")) == "abc123" && !Api.Protect("abc123").Contains("abc123") && Api.Unprotect("not base64") == "");
         Directory.Delete(mods, recursive: true);
     }

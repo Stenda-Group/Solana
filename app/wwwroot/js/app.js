@@ -371,7 +371,8 @@ function settingsPage() {
   const line = (label, control) => `<div class="set"><div class="t">${label}</div>${control}</div>`;
   return `${subnav()}${launcher}<h2>${t('set.launch')} <small>${esc(p.kind + ' ' + p.version)}</small></h2><div class="card group">
     <div class="set"><div style="min-width:0"><div class="t">${t('home.gamedir')}</div><div class="d ellipsis ${p.gameDirOk ? '' : 'why'}" title="${esc(p.gameDir)}">${esc(p.gameDir || t('home.missing'))}</div></div><button class="btn small" data-act="gameDir">${ICON.folder}${t('home.choose')}</button></div>
-    ${p.ownLauncher ? `<div class="set"><div class="d">${t('home.ownLauncher', esc(p.kind))}</div></div>` : `
+    ${p.ownLauncher ? `<div class="set"><div class="d">${t('home.ownLauncher', esc(p.kind))}</div></div>
+    ${p.can.wide ? `<div class="set"><div><div class="t">${t('opt.ultrawide')}</div><div class="d">${t('opt.wideD')}</div></div>${sw(p.ultrawide, 'ultrawide')}</div>` : ''}` : `
     ${line(t('opt.console'), `<div class="seg"><button class="${p.seriesS || p.ps5Pro ? '' : 'on'}" data-act="console" data-v="x">Series X</button><button class="${p.seriesS ? 'on' : ''}" data-act="console" data-v="s">Series S</button><button class="${p.ps5Pro ? 'on' : ''}" data-act="console" data-v="pro" title="${esc(t('opt.ps5pro'))}">PS5 Pro</button></div>`)}
     ${line(t('opt.intro'), sw(p.intro, 'intro'))}
     ${line(t('opt.ultrawide'), sw(p.ultrawide, 'ultrawide')) + line(t('opt.mods', p.modCount), sw(p.mods, 'modsOn'))}`}

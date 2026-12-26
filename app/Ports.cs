@@ -21,7 +21,10 @@ sealed record PortInfo(string Folder, string Kind, string Version, string Core)
     public PortDef Def => Ports.DefOf(Kind);
     // LarpMoreBetter 0.9 or newer laid over a 0.8: the version its launcher has yet to prepare (Native Setup), while the
     // game still starts on the older program, in bin. Empty otherwise.
-    public string AwaitingSetup => Def.Id == "lmb" && Core.StartsWith(Folder + @"\bin\", StringComparison.OrdinalIgnoreCase) ? Ports.OwnVersion(Folder, "release-manifest.json") : "";
+    public string AwaitingSetup => Def.Id == "lmb" && InBin ? Ports.OwnVersion(Folder, "release-manifest.json") : "";
+    // LarpMoreBetter 0.9: its interface stays 16:9 in the middle of a wide screen without our plugin (PresenceMod.SetWide).
+    public bool WideByMod => Def.Id == "lmb" && !InBin;
+    bool InBin => Core.StartsWith(Folder + @"\bin\", StringComparison.OrdinalIgnoreCase);
 }
 
 static class Ports

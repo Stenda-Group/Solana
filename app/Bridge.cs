@@ -469,7 +469,7 @@ sealed partial class Bridge
     void SetUltrawide(bool on)
     {
         var port = RequirePort();
-        if (!port.Def.Vodka) throw new AppError("invalid_value", "ultrawide");
+        if (!port.Def.Vodka && !port.WideByMod) throw new AppError("invalid_value", "ultrawide");
         if (Ports.GameRunning()) throw new AppError("game_running");
         lock (_lock) { _s.For(port.Folder).Ultrawide = on; _s.Save(); }
     }
@@ -536,6 +536,8 @@ sealed partial class Bridge
         SyncSaves(port, pull: true);
         try { PresenceMod.Sweep(port); PresenceMod.Set(port, prefs.Mods && _s.DiscordPresence); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log("Discord card: " + e.Message); }  // the game starts anyway
+        try { if (port.WideByMod) PresenceMod.SetWide(port, prefs.Mods && Game.Ultrawide(prefs)); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Log("ultrawide: " + e.Message); }
         lock (_lock) _played = (port, Ports.TitleDir(Ports.DataDir(port)), DateTime.UtcNow);
         _presenceTimer ??= new System.Threading.Timer(_ => PresenceTick(), null, TimeSpan.FromSeconds(3), TimeSpan.FromSeconds(5));
         _game = Game.Start(port, prefs, Log, code =>
@@ -831,7 +833,7 @@ sealed partial class Bridge
                 folder = port.Folder, kind = port.Kind, version = port.Version, core = Path.GetFileName(port.Core), id = port.Def.Id,
                 fit = Catalog.Fit(port.Def, _gpu), ownLauncher = port.Def.OwnLauncher, setup = port.AwaitingSetup,
                 // What Solana sets on this port: the pages and switches follow it.
-                can = new { tune = vodka, mods = vodka },
+                can = new { tune = vodka, mods = vodka, wide = vodka || port.WideByMod },
                 // A port opened through its own launcher asks for the game's folder there.
                 gameDir = prefs.GameDir, gameDirOk = port.Def.OwnLauncher || Ports.GameDirValid(prefs.GameDir),
                 seriesS = prefs.SeriesS, ps5Pro = pro, intro = prefs.Intro, streamBudget = prefs.StreamBudget,

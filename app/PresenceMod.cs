@@ -1,8 +1,10 @@
 using System.Reflection;
+using System.Text.RegularExpressions;
 
 namespace Solana;
 
-// What Solana puts into a port's mods folder: the plugin that tells the Discord card which hero is played.
+// What Solana puts into a port's mods folder: the plugin that tells the Discord card which hero is played, and the one
+// that spreads LarpMoreBetter's interface over a wide screen.
 static class PresenceMod
 {
     const string Off = ".off";  // ".off": not loaded, as on the Mods page
@@ -41,18 +43,33 @@ static class PresenceMod
         if (!on)
         {
             SwitchOff(asi);
-            if (Directory.Exists(mods) && !Directory.EnumerateFiles(mods, "*.asi").Any()) SwitchOff(hook);
+            if (Directory.Exists(mods) && !Directory.EnumerateFiles(mods, "*.asi").Any(f => Path.GetFileName(f) != "SolanaWide.asi")) SwitchOff(hook);
             return;
         }
-        Directory.CreateDirectory(mods);
-        var asm = Assembly.GetExecutingAssembly();
-        foreach (var f in new[] { hook, asi })
+        Put(hook);
+        Put(asi);
+    }
+
+    // SolanaWide.asi, for LarpMoreBetter 0.9. Its "screen edges" would move the radar a second time: back to "centered".
+    public static void SetWide(PortInfo port, bool on)
+    {
+        string asi = Path.Combine(Ports.ModsDir(port), "SolanaWide.asi"), toml = Path.Combine(port.Folder, "lmb.toml");
+        if (!on) { SwitchOff(asi); return; }
+        if (File.Exists(toml))
         {
-            using (var src = asm.GetManifestResourceStream("mods/" + Path.GetFileName(f)) ?? throw new AppError("missing_file", Path.GetFileName(f)))
-            using (var dst = File.Create(f))
-                src.CopyTo(dst);
-            File.Delete(f + Off);
+            string text = File.ReadAllText(toml), centered = Regex.Replace(text, @"(?m)^(\s*hud_placement\s*=\s*)""screen edges""", "$1\"centered\"");
+            if (centered != text) File.WriteAllText(toml, centered);
         }
+        Put(asi);
+    }
+
+    static void Put(string file)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        using (var src = Assembly.GetExecutingAssembly().GetManifestResourceStream("mods/" + Path.GetFileName(file)) ?? throw new AppError("missing_file", Path.GetFileName(file)))
+        using (var dst = File.Create(file))
+            src.CopyTo(dst);
+        File.Delete(file + Off);
     }
 
     static void SwitchOff(string file)

@@ -162,6 +162,7 @@ const T = {
   "err.not_found": ["Introuvable : {0}", "Not found: {0}", "No encontrado: {0}", "Non trovato: {0}", "Не найдено: {0}"],
   "err.bad_path": ["Chemin refusé : {0}", "Path refused: {0}", "Ruta rechazada: {0}", "Percorso rifiutato: {0}", "Путь отклонён: {0}"],
   "nav.mods": ["Mods", "Mods", "Mods", "Mod", "Моды"],
+  "opt.wideD": ["HUD, menu pause et carte sur toute la largeur de l’écran. Pris en compte au prochain lancement par Solana.", "HUD, pause menu and map over the whole width of the screen. Applied the next time Solana starts the game.", "HUD, menú de pausa y mapa a todo lo ancho de la pantalla. Se aplica la próxima vez que Solana inicie el juego.", "HUD, menu di pausa e mappa su tutta la larghezza dello schermo. Si applica al prossimo avvio da Solana.", "Интерфейс, меню паузы и карта на всю ширину экрана. Применится при следующем запуске через Solana."],
   "opt.ultrawide": ["Écran large (21:9)", "Ultrawide (21:9)", "Ultrapanorámico (21:9)", "Ultrawide (21:9)", "Сверхширокий (21:9)"],
   "opt.mods": ["Mods ({0})", "Mods ({0})", "Mods ({0})", "Mod ({0})", "Моды ({0})"],
   "size.gb": ["{0} Go", "{0} GB", "{0} GB", "{0} GB", "{0} ГБ"],

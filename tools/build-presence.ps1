@@ -1,4 +1,5 @@
-# Builds the Discord card's plugin (plugin\SolanaPresence.cpp) and puts it in mods\, which travels inside Solana.exe.
+# Builds the Discord card's plugin (plugin\SolanaPresence.cpp) and LarpMoreBetter's ultrawide one (plugin\SolanaWide.cpp)
+# and puts them in mods\, which travels inside Solana.exe.
 # It links against external\vicehook\build\ViceHook.lib, the import library of the ViceHook.dll built here too.
 # Usage: powershell -File tools\build-presence.ps1
 $ErrorActionPreference = 'Stop'
@@ -17,5 +18,5 @@ $source = Join-Path $root 'plugin'
 $build = Join-Path $source 'build'
 cmd /c "call `"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && `"$cmake`" -S `"$source`" -B `"$build`" -G Ninja -DCMAKE_MAKE_PROGRAM=`"$ninja`" -DCMAKE_BUILD_TYPE=Release >nul && `"$cmake`" --build `"$build`""
 if ($LASTEXITCODE -ne 0) { throw 'build of the plugin failed' }
-Copy-Item "$build\SolanaPresence.asi" (Join-Path $root 'mods') -Force
-Write-Host "Done: $root\mods\SolanaPresence.asi"
+Copy-Item "$build\SolanaPresence.asi", "$build\SolanaWide.asi" (Join-Path $root 'mods') -Force
+Write-Host "Done: $root\mods"
