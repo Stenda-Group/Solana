@@ -142,24 +142,7 @@ static class Saves
         if (!Directory.EnumerateFileSystemEntries(shelf).Any()) Directory.Delete(shelf);
     }
 
-    // For one game on a chosen save: every other save the game sees steps aside, in saves-session\, until Rejoin.
-    // Returns how many stepped aside.
-    public static int Only(string titleDir, string id)
-    {
-        string keep = Resolve(titleDir, id);
-        if (!id.StartsWith(@"saves\")) throw new AppError("bad_path", id);
-        int moved = 0;
-        foreach (var other in List(titleDir).Where(s => s.Active).Select(s => Resolve(titleDir, s.Id)).Where(f => !f.Equals(keep, StringComparison.OrdinalIgnoreCase)))
-        {
-            string spot = Path.Combine(Directory.CreateDirectory(Path.Combine(titleDir, Session)).FullName, Path.GetFileName(other));
-            if (Directory.Exists(spot)) continue;  // what an earlier game left there comes back first (Rejoin)
-            Directory.Move(other, spot);
-            moved++;
-        }
-        return moved;
-    }
-
-    // After that game: each save comes back to its slot. What the game wrote there meanwhile is put aside, as when
+    // Up to Solana 0.8.6 a multiplayer game on a chosen save put the others aside, in saves-session\: each comes back to its slot. What the game wrote there meanwhile is put aside, as when
     // a save is given back by hand. Returns how many came back.
     public static int Rejoin(string titleDir)
     {
@@ -177,67 +160,6 @@ static class Saves
         }
         if (!Directory.EnumerateFileSystemEntries(session).Any()) Directory.Delete(session);
         return back;
-    }
-
-    // One save as a zip, to lend it: the container's folder and what it holds.
-    public static byte[] Pack(string titleDir, string id)
-    {
-        string folder = Resolve(titleDir, id);
-        using var memory = new MemoryStream();
-        using (var zip = new System.IO.Compression.ZipArchive(memory, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
-            foreach (var file in Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories).Take(MaxLentFiles + 1))
-            {
-                using var from = File.OpenRead(file);
-                using var to = zip.CreateEntry(Path.GetFileName(folder) + "/" + Path.GetRelativePath(folder, file).Replace('\\', '/')).Open();
-                from.CopyTo(to);
-            }
-        return memory.ToArray();
-    }
-
-    const int MaxLentFiles = 64;
-    const long MaxLentBytes = 16 << 20;
-
-    // A lent save, written under "into": it came from another player, so nothing is taken on trust. One container,
-    // its files inside it, a few megabytes at most. Returns the container's folder.
-    public static string Unpack(byte[] zip, string into)
-    {
-        try
-        {
-            using var archive = new System.IO.Compression.ZipArchive(new MemoryStream(zip), System.IO.Compression.ZipArchiveMode.Read);
-            var files = archive.Entries.Where(e => !e.FullName.EndsWith('/')).ToList();
-            string name = files.FirstOrDefault()?.FullName.Split('/')[0] ?? "";
-            if (files.Count is 0 or > MaxLentFiles || !Container.IsMatch(name) || files.Sum(e => e.Length) > MaxLentBytes
-                || files.Any(e => !e.FullName.StartsWith(name + "/", StringComparison.Ordinal) || e.FullName.Contains('\\'))) throw new AppError("bad_save");
-            Directory.CreateDirectory(into);
-            foreach (var entry in files)
-            {
-                string target = Files.Guarded(into, entry.FullName.Replace('/', '\\'));
-                Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-                using var from = entry.Open();
-                using var to = File.Create(target);
-                // The size an entry declares is not trusted either.
-                var buffer = new byte[81920];
-                long written = 0;
-                for (int n; (n = from.Read(buffer, 0, buffer.Length)) > 0;)
-                {
-                    if ((written += n) > MaxLentBytes) throw new AppError("bad_save");
-                    to.Write(buffer, 0, n);
-                }
-            }
-            return Path.Combine(into, name);
-        }
-        catch (InvalidDataException) { throw new AppError("bad_save"); }
-    }
-
-    // A guest's own picture settings and in-game options, copied beside a lent save: only the progress is the host's.
-    public static void BringSettings(string fromTitle, string toTitle)
-    {
-        foreach (var file in new[] { "settings.ini", "menu_style.ini" })
-            if (File.Exists(Path.Combine(fromTitle, file))) File.Copy(Path.Combine(fromTitle, file), Path.Combine(toTitle, file), overwrite: true);
-        string from = Home(fromTitle), to = Home(toTitle);
-        if (!Directory.Exists(from)) return;
-        foreach (var folder in Directory.EnumerateDirectories(from, "*~*").Where(f => !Container.IsMatch(Path.GetFileName(f))))
-            if (!Directory.Exists(Path.Combine(to, Path.GetFileName(folder)))) CopyTree(folder, Path.Combine(to, Path.GetFileName(folder)));
     }
 
     // Sends a save to the Recycle Bin, never straight to nothing. False when it was given up.

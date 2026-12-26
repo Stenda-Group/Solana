@@ -7,8 +7,7 @@ namespace Solana;
 // Discord Rich Presence: while a game Solana started runs, the player's Discord card reads
 //   Grand Theft Auto VI
 //   Chapitre III - Joue avec Jason
-//   VODKA 0.7.1 - Launcher Solana
-// and in a multiplayer game "Multijoueur - 2 joueurs" over "Launcher Solana".
+//   Vodka Continued 1.1.1 - Launcher Solana
 // on Discord's own "Grand Theft Auto VI" entry (its list of detectable games), through the local pipe the Discord
 // desktop app opens (discord-ipc-N): no account, no network. Off in the main settings (AppSettings.DiscordPresence).
 // The hero comes from SolanaPresence.asi, in the game; the chapter from the title of the last save (a mission's name).
@@ -121,13 +120,6 @@ sealed class Presence
             : chapter != null ? $"{ch} {chapter}"
             : who.Length > 0 ? who : story;
     }
-
-    public static string Multiplayer(string language) => language switch
-    {
-        "en" => "Multiplayer", "es" => "Multijugador", "it" => "Multigiocatore", "ru" => "Мультиплеер", _ => "Multijoueur",
-    };
-
-    public const string Launcher = "Launcher Solana";
 
     public static string State(PortInfo port) => $"{port.Kind} {port.Version}".Trim() + " - Launcher Solana";
 

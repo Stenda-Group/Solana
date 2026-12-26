@@ -13,13 +13,11 @@ namespace Solana;
 sealed record Gpu(string Name, string Vendor, int VramMb, int Series)
 {
     public bool Rtx => Series > 0;
-    // The LarpCity package made for this card.
-    public string Variant => Vendor switch { "amd" => "amd", "intel" => "arc", _ => "nvidia" };
     public string Driver { get; init; } = "";  // its driver's version as Windows writes it ("32.0.15.7283"), "" when unread
 }
 
-// A port that can be downloaded: one archive of one GitHub release, with the SHA-256 GitHub publishes for it.
-sealed record Offer(string Id, string Name, string Tag, string Variant, bool Prerelease, string Url, string Digest,
+// A port that can be downloaded: one archive of one release, with the SHA-256 published for it.
+sealed record Offer(string Id, string Name, string Tag, bool Prerelease, string Url, string Digest,
     long Size, string Page, bool Supported, bool Recommended)
 {
     public string Notes { get; init; } = "";  // the release's own text (Markdown), shown before an install
@@ -27,10 +25,6 @@ sealed record Offer(string Id, string Name, string Tag, string Variant, bool Pre
 
 // What is published on GitHub for each port, what suits this PC, and how to install it.
 // Nothing here is the launcher's opinion: the rules are the projects' own (their README and release notes).
-//   LarpCity (larpcity/larp): one FULL archive per card family - NVIDIA in the stable release, AMD beside it,
-//     Intel Arc as a test pre-release. "series-s for 8-12 GB of video memory, series-x for 16 GB and more."
-//   VODKA (git.vodka.build/skuza/vodka): "built and tested on NVIDIA only", a GeForce RTX is required.
-//   CNF's original larp publishes source code only: there is nothing to download, it is only detected.
 static class Catalog
 {
     const string StreamlineRepo = "NVIDIA-RTX/Streamline";
@@ -38,7 +32,7 @@ static class Catalog
         { "sl.interposer.dll", "sl.common.dll", "sl.dlss_g.dll", "sl.reflex.dll", "sl.pcl.dll", "nvngx_dlssg.dll" };
     static readonly HttpClient Http = Client();
     static readonly object CacheLock = new();
-    static (DateTime at, string variant, List<Offer> offers, List<string> failed)? _cache;
+    static (DateTime at, List<Offer> offers, List<string> failed)? _cache;
 
     static HttpClient Client()
     {
@@ -82,70 +76,44 @@ static class Catalog
         return new Gpu(name, vendor, vramMb, vendor == "nvidia" && rtx.Success ? int.Parse(rtx.Groups[1].Value) * 10 : 0);
     }
 
-    // The console the game is told it runs on: LarpCity's guide gives Series X to cards with 16 GB and more.
+    // The console the game is told it runs on: Series X for cards with 16 GB and more, as the ports' guides say.
     // 15.5 GB: a "16 GB" card reports a little less.
     public static bool AdviseSeriesS(Gpu gpu) => gpu.VramMb > 0 && gpu.VramMb < 15_872;
 
-    // LarpCity's frame-generation table: what works on which card without adding anything.
+    // Frame generation: what works on which card without adding anything.
     public static string AdviseFrameGeneration(Gpu gpu) => gpu.Series switch { >= 50 => "dlss6", 40 => "dlss2", _ => "fsr" };
 
     // ---------------------------------------------------------------- what GitHub publishes
 
-    // How this PC's card gets on with a family, by its own README: "ok", "experimental", "untested" or "no".
-    //   LarpCity: one package per card family (NVIDIA, AMD, Intel Arc).
-    //   VODKA: "built and tested on NVIDIA only", a GeForce RTX is required.
-    //   VIctory Bogdy 2.1: "AMD Radeon is tested in play; NVIDIA is experimental".
-    //   Clancy: NVIDIA (with its shader-heap step), AMD and Intel.
-    //   Funk Larp: built and tuned on a GeForce RTX; nothing said of the other cards.
-    //   larp-amd: "runs well on AMD Radeon cards (RX 6000, RX 7000, RX 9000), and it works on NVIDIA and Intel
-    //     too"; "RX 5000, Vega or GTX 10 cards: not supported: mesh shaders are needed (RX 6000 / RTX 2000 or newer)".
+    // How this PC's card gets on with a family, by its own README: "ok", "experimental", "untested" or "no"; "linux" for
+    // a port that is not for Windows.
     public static string Fit(PortDef def, Gpu gpu) => def.Id switch
     {
-        "larpcity" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
-        // VODKA 0.7.0: "Experimental AMD Radeon support", for Radeon RDNA 2 and newer.
+        // LarpMoreBetter: made on NVIDIA RTX; FSR and XeSS are in its package, nothing is promised on other cards.
+        "lmb" => gpu.Rtx ? "ok" : gpu.Vendor is "amd" or "intel" ? "experimental" : "untested",
+        // Vodka Continued 1.1.1: a GeForce RTX; "AMD Radeon support is experimental", RX 6000 or newer.
         // shortcut: every Radeon is told "experimental", those older than the RX 6000 too; read the model if one asks.
-        "vodka" => gpu.Rtx ? "ok" : gpu.Vendor == "amd" ? "experimental" : "no",
+        "continued" => gpu.Rtx ? "ok" : gpu.Vendor == "amd" ? "experimental" : "no",
+        // Tequila 0.7.1: "AMD Radeon and Intel Arc GPUs are not supported".
+        "tequila" => gpu.Rtx ? "ok" : "no",
         // BaysideVI 4.0.0: VODKA 0.7.3 with fixes for the RX 9000, measured by its author on an RX 9070 XT only.
         "bayside" => gpu.Vendor == "amd" ? (Regex.IsMatch(gpu.Name, @"\bRX\s*9\d{3}", RegexOptions.IgnoreCase) ? "ok" : "experimental") : gpu.Rtx ? "untested" : "no",
-        "victory" => gpu.Vendor == "amd" ? "ok" : gpu.Vendor == "nvidia" ? "experimental" : "untested",
-        "clancy" => gpu.Vendor is "nvidia" or "amd" or "intel" ? "ok" : "untested",
-        "funk" => gpu.Rtx ? "ok" : "untested",
-        // LarpMoreBetter 0.8: made on NVIDIA RTX (DLSS, Ray Reconstruction); FSR and XeSS are in its package and its
-        // guides carry Radeon and Arc fixes, but promise nothing on them.
-        "lmb" => gpu.Rtx ? "ok" : gpu.Vendor is "amd" or "intel" ? "experimental" : "untested",
-        // Jaxe: "tuned for AMD Radeon cards (RX 6000 and newer)", with an NVIDIA profile in its launcher.
-        "jaxe" => gpu.Vendor == "amd" ? (Regex.Match(gpu.Name, @"\bRX\s*(\d)\d{3}\b", RegexOptions.IgnoreCase) is { Success: true } j && j.Groups[1].Value[0] >= '6' ? "ok" : "untested") : "untested",
-        "larpamd" => gpu.Rtx || (gpu.Vendor == "intel" && Regex.IsMatch(gpu.Name, @"\bArc\b", RegexOptions.IgnoreCase)) ? "ok"
-            : Regex.IsMatch(gpu.Name, @"\bVega\b|\bGTX\s*10\d\d", RegexOptions.IgnoreCase) ? "no"
-            : gpu.Vendor == "amd" && Regex.Match(gpu.Name, @"\bRX\s*(\d{3,4})", RegexOptions.IgnoreCase) is { Success: true } rx ? (rx.Groups[1].Value is { Length: 4 } n && n[0] >= '6' ? "ok" : "no")
-            : "untested",
-        _ => "untested",
+        _ => "linux",
     };
 
-    // The archive of a release to install for this PC: the family's Windows package (LarpCity: the card's own).
-    internal static Regex AssetOf(PortDef def, Gpu gpu, string kind = "FULL") => new(def.Id switch
+    // The archive of a release to install: the family's Windows package.
+    internal static Regex AssetOf(PortDef def) => new(def.Id switch
     {
-        "larpcity" => gpu.Variant == "nvidia" ? $@"\Alarp-v[\d.]+-windows(-nvidia)?-{kind}\.zip\z" : $@"\Alarp-v[\d.]+-{gpu.Variant}-windows-{gpu.Variant}-{kind}\.zip\z",
-        "vodka" => @"\Avodka-win64\.zip\z",
-        "victory" => @"\Avictory-bogdy-v[\w.]+-windows-x64[\w.-]*\.zip\z",
-        "clancy" => @"\AClancy-[\d.]+\.zip\z",
-        // Funk Larp 1.6.2: "AMD users: grab the -amd- zip"; the longest name that suits is the one taken (Pick).
-        "funk" => gpu.Vendor == "amd" ? @"\Afunk-larp-v[\w.]+?(-amd)?-win64\.zip\z" : @"\Afunk-larp-v[\w.]+-win64\.zip\z",
-        "larpamd" => @"\Alarp-amd-[\d.]+\.zip\z",
-        "bayside" => @"\ABaysideVI-v([4-9]|\d\d)\.[\d.]+-win64\.zip\z",  // from 4.0.0: before, it was larp-amd's layout
-        "lmb" => @"\ALarpMoreBetter-[\d.]+\.zip\z",  // not the "-dropin-from-..." one, which is no whole package
-        "jaxe" => @"\Ajaxe-v[\d.]+\.zip\z",
+        // "LarpMoreBetter-0.8.1.zip", "LarpMoreBetter-0.9.0-Moonshot.zip"; not "-dropin-from-0.8.0", which is no whole package.
+        "lmb" => @"\ALarpMoreBetter-[\d.]+(-[a-z]+)?\.zip\z",
+        "continued" => @"\Avodka-continued-win64\.zip\z",
+        "tequila" => @"\Atequila-win64\.zip\z",
+        "bayside" => @"\ABaysideVI-v([4-9]|\d\d)\.[\d.]+-win64\.zip\z",  // from 4.0.0: before, it was another layout
         _ => @"\A\z",
     }, RegexOptions.IgnoreCase);
 
-    // The order the page shows them in. Left out since December 2026: larp-amd (closed with GitHub's copy of
-    // LarpCity, published nowhere else) and VIctory Bogdy (now a split archive behind its own launcher); a folder
-    // of theirs already on the PC is still recognised and started.
-    public static readonly string[] Listed = { "larpcity", "vodka", "lmb", "clancy", "funk", "jaxe", "bayside" };
-
     // Where a family publishes: GitHub ("owner/name") or a forge of its own ("host/owner/name": Forgejo, where the
-    // projects went when GitHub closed LarpCity and its forks in December 2026). Several, apart by '|', are asked
-    // in that order: VODKA is on its own forge since GitHub closed it (22 December 2026), GTAHub keeps a mirror.
+    // projects went when GitHub closed LarpCity and its forks in December 2026).
     internal sealed record Source(string Host, string Path)
     {
         public bool GitHub => Host == "github.com";
@@ -155,38 +123,25 @@ static class Catalog
             : $"https://{Host}/api/v1/repos/{Path}/releases" + (latest ? "/latest" : "?limit=12");
     }
 
-    internal static Source[] Sources(PortDef def) => def.Repo.Split('|', StringSplitOptions.RemoveEmptyEntries)
-        .Select(r => r.Count(c => c == '/') >= 2 ? new Source(r[..r.IndexOf('/')], r[(r.IndexOf('/') + 1)..]) : new Source("github.com", r)).ToArray();
+    internal static Source SourceOf(PortDef def) => def.Repo.Count(c => c == '/') >= 2
+        ? new Source(def.Repo[..def.Repo.IndexOf('/')], def.Repo[(def.Repo.IndexOf('/') + 1)..]) : new Source("github.com", def.Repo);
 
-    // The project's own page, "" for a family that publishes nothing.
-    public static string Page(PortDef def) => Sources(def).FirstOrDefault()?.Web ?? "";
+    // The project's own page. PengVIn publishes on Radicle, which has no releases page.
+    public static string Page(PortDef def) => def.Id == "pengvin" ? "https://radicle.network/nodes/seed.radicle.xyz/rad:z2K8fticzSEZb5PF9YDFk2GHY3V3b" : SourceOf(def).Web + "/releases";
 
-    // A family's releases from the first place that answers; when none does, the last answer one of them gave.
-    internal static (JsonElement feed, Source source) Feed(PortDef def, bool latest)
-    {
-        var sources = Sources(def);
-        Exception? error = null;
-        foreach (var s in sources)
-            try { return (Get(s.Api(latest), stale: false), s); }
-            catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException) { error = ex; }
-        foreach (var s in sources)
-            if (Saved(FeedFile(s.Api(latest))) is { } last) return (last, s);
-        throw error ?? new AppError("feed", def.Name);
-    }
-
-    // Of a release's files, the one for this PC: where two suit (Funk Larp's plain and -amd- archives for a Radeon),
-    // the longer name is the more specific.
+    // Of a release's files, the family's package.
     static (string url, string digest, long size)? Pick(JsonElement release, Regex pattern, Source source, string tag) =>
         release.GetProperty("assets").EnumerateArray().Where(a => pattern.IsMatch(a.GetProperty("name").GetString() ?? ""))
-            .OrderByDescending(a => a.GetProperty("name").GetString()!.Length).Select(a => Asset(source, tag, a, release)).FirstOrDefault(a => a != null);
+            .Select(a => Asset(source, tag, a, release)).FirstOrDefault(a => a != null);
 
     // The latest stable release of one family, or null when it carries nothing for this PC.
     public static Offer? Latest(PortDef def, Gpu gpu)
     {
-        var (release, source) = Feed(def, latest: true);
+        var source = SourceOf(def);
+        var release = Get(source.Api(latest: true));
         string tag = release.GetProperty("tag_name").GetString() ?? "";
-        if (Pick(release, AssetOf(def, gpu), source, tag) is not { } a) return null;
-        return new Offer(def.Id, def.Name, tag, gpu.Variant, false, a.url, a.digest, a.size, $"{source.Web}/releases/tag/{tag}",
+        if (Pick(release, AssetOf(def), source, tag) is not { } a) return null;
+        return new Offer(def.Id, def.Name, tag, false, a.url, a.digest, a.size, $"{source.Web}/releases/tag/{tag}",
             Fit(def, gpu) != "no", false) { Notes = release.TryGetProperty("body", out var body) ? body.GetString() ?? "" : "" };
     }
 
@@ -195,17 +150,17 @@ static class Catalog
     public static (List<Offer> offers, List<string> failed) Offers(Gpu gpu)
     {
         lock (CacheLock)
-            if (_cache is { } c && c.variant == gpu.Variant && DateTime.UtcNow - c.at < TimeSpan.FromMinutes(20)) return (c.offers, c.failed);
+            if (_cache is { } c && DateTime.UtcNow - c.at < TimeSpan.FromMinutes(20)) return (c.offers, c.failed);
         var offers = new List<Offer>();
         var failed = new List<string>();
-        foreach (var def in Listed.Select(Ports.DefById))
+        foreach (var def in Ports.Defs.Where(d => d.Repo.Length > 0))
         {
             try { if (Latest(def, gpu) is { } offer) offers.Add(offer); else failed.Add(def.Name); }
             catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException or KeyNotFoundException or InvalidOperationException) { failed.Add(def.Name); }
         }
         // The first family that suits the card is the one advised.
         if (offers.FindIndex(o => Fit(Ports.DefById(o.Id), gpu) == "ok") is >= 0 and var best) offers[best] = offers[best] with { Recommended = true };
-        lock (CacheLock) if (offers.Count > 0) _cache = (DateTime.UtcNow, gpu.Variant, offers, failed);
+        lock (CacheLock) if (offers.Count > 0) _cache = (DateTime.UtcNow, offers, failed);
         return (offers, failed);
     }
 
@@ -220,17 +175,17 @@ static class Catalog
     // The family's recent releases, newest first. Asked only when the user opens the list, and kept 20 minutes (Api).
     public static List<Release> Releases(PortDef def, Gpu gpu)
     {
-        try { var (feed, source) = Feed(def, latest: false); return ReadReleases(def, gpu, feed, source); }
+        try { return ReadReleases(def, gpu, Get(SourceOf(def).Api(latest: false))); }
         catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or OperationCanceledException or KeyNotFoundException or InvalidOperationException)
         {
             throw new AppError("feed", def.Name);
         }
     }
 
-    internal static List<Release> ReadReleases(PortDef def, Gpu gpu, JsonElement feed, Source? from = null)
+    internal static List<Release> ReadReleases(PortDef def, Gpu gpu, JsonElement feed)
     {
-        var source = from ?? Sources(def)[0];
-        var pattern = AssetOf(def, gpu);
+        var source = SourceOf(def);
+        var pattern = AssetOf(def);
         var list = new List<Release>();
         foreach (var release in feed.EnumerateArray())
         {
@@ -239,7 +194,7 @@ static class Catalog
             if (!Regex.IsMatch(tag, @"\A[\w.-]{1,40}\z") || (release.TryGetProperty("draft", out var draft) && draft.ValueKind == JsonValueKind.True)) continue;
             bool pre = release.TryGetProperty("prerelease", out var p) && p.ValueKind == JsonValueKind.True;
             Offer? offer = Pick(release, pattern, source, tag) is { } a
-                ? new Offer(def.Id, def.Name, tag, gpu.Variant, pre, a.url, a.digest, a.size, $"{source.Web}/releases/tag/{tag}", Fit(def, gpu) != "no", false) : null;
+                ? new Offer(def.Id, def.Name, tag, pre, a.url, a.digest, a.size, $"{source.Web}/releases/tag/{tag}", Fit(def, gpu) != "no", false) : null;
             list.Add(new Release(tag, release.TryGetProperty("published_at", out var date) ? date.GetString() ?? "" : "", pre, offer));
         }
         return list;
@@ -281,13 +236,13 @@ static class Catalog
 
     // GitHub allows 60 questions an hour to an anonymous address: an answer is kept 20 minutes, from one start of
     // Solana to the next, and when GitHub refuses or is away the last one it gave is used.
-    internal static JsonElement Api(string path, int seconds = 30) => Get("https://api.github.com/repos/" + path, stale: true, seconds);
+    internal static JsonElement Api(string path, int seconds = 30) => Get("https://api.github.com/repos/" + path, seconds);
 
     static string FeedFile(string url, string ext = ".json") => Path.Combine(AppSettings.AppFolder, "feeds",
         Regex.Replace(Regex.Replace(url, @"\Ahttps://(api\.github\.com/repos/)?", ""), "[^A-Za-z0-9.-]", "_") + ext);
 
-    // stale: when the place does not answer, its last answer will do (a family with several places asks the next first).
-    internal static JsonElement Get(string url, bool stale, int seconds = 30)
+    // When the place does not answer, its last answer will do.
+    internal static JsonElement Get(string url, int seconds = 30)
     {
         string file = FeedFile(url);
         if (Saved(file, TimeSpan.FromMinutes(20)) is { } recent) return recent;
@@ -298,9 +253,9 @@ static class Catalog
             Keep(file, body);
             return doc.RootElement.Clone();
         }
-        catch (Exception ex) when (stale && ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException)
+        catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or JsonException or OperationCanceledException)
         {
-            if (stale && Saved(file) is { } last) return last;
+            if (Saved(file) is { } last) return last;
             throw;
         }
     }
@@ -375,20 +330,6 @@ static class Catalog
 
     // ---------------------------------------------------------------- download and install
 
-    // Where a package is taken from: the family's mirrors, then the place that announced it. VODKA's own forge gave
-    // 7 KB/s the day GitHub closed the project, its mirror 12 MB/s; whoever sends it, the SHA-256 is the announced one.
-    internal static string[] PackageUrls(Offer offer) => Sources(Ports.DefById(offer.Id)).Skip(1)
-        .Select(s => $"{s.Web}/releases/download/{offer.Tag}/{offer.Url[(offer.Url.LastIndexOf('/') + 1)..]}").Append(offer.Url).Distinct().ToArray();
-
-    static void Download(Offer offer, string destination, Action<int> progress)
-    {
-        var urls = PackageUrls(offer);
-        foreach (var url in urls[..^1])
-            try { Download(url, offer.Digest, offer.Size, destination, progress); return; }
-            catch (Exception ex) when (ex is AppError or HttpRequestException or IOException or OperationCanceledException) { File.Delete(destination); }
-        Download(urls[^1], offer.Digest, offer.Size, destination, progress);
-    }
-
     public static void Download(string url, string digest, long size, string destination, Action<int> progress, int minutes = 30)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromMinutes(minutes));
@@ -420,7 +361,7 @@ static class Catalog
     {
         using var archive = ZipFile.OpenRead(zip);
         if (archive.Entries.Count > 20_000 || archive.Entries.Sum(e => e.Length) > 4L * 1024 * 1024 * 1024) throw new AppError("archive", "larger than expected");
-        // Some packages are zipped by a Windows tool that writes '\' between folders (Funk Larp 1.6.2): the same thing.
+        // Some packages are zipped by a Windows tool that writes '\' between folders: the same thing.
         static string Name(ZipArchiveEntry e) => e.FullName.Replace('\\', '/');
         var files = archive.Entries.Where(e => !Name(e).EndsWith('/')).ToList();
         // One folder, perhaps with a text note beside it (INSTALL-UPDATE.txt): the folder is the package.
@@ -450,7 +391,7 @@ static class Catalog
         string zip = Path.Combine(Path.GetTempPath(), $"solana-{Guid.NewGuid():N}.zip");
         try
         {
-            Download(offer, zip, progress);
+            Download(offer.Url, offer.Digest, offer.Size, zip, progress);
             progress(100);
             Extract(zip, target);
         }
@@ -465,8 +406,7 @@ static class Catalog
     public sealed record Extra(string Id, string Label, string Folder, string Url, string ZipSha, long Size, (string Name, string Source, string Sha)[] Files);
 
     // No port ships these (their licences forbid it): each comes from its publisher's own release, on request.
-    // Releases and SHA-256 are the ones VODKA's scripts\get-runtimes.ps1 pins; LarpCity's frame-generation.md names
-    // the same MFG Unlocker. The unlocker's DLL is unsigned: its SHA-256 is the only check there is.
+    // Releases and SHA-256 are the ones VODKA's scripts\get-runtimes.ps1 pins. The unlocker's DLL is unsigned: its SHA-256 is the only check there is.
     // shortcut: pinned releases (MFG Unlocker 1.7.3, XeSS SDK 3.0.2), change these lines when the ports name newer ones.
     public static readonly Extra Mfg = new("mfg", "MFG Unlocker 1.7.3", "mfg",
         "https://github.com/dashdogy/MFG-Unlocker/releases/download/v1.7.3/MFGUnlocker-v1.7.3.zip",
@@ -498,6 +438,10 @@ static class Catalog
         new[] { ("nvngx_dlssnr.dll", "*dlssnr.dll", "CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED") });
     public static Extra NrFor(Gpu gpu) => gpu.Series >= 50 ? Nr : NrCompat;
 
+    // The choice between NGX and Streamline is a launch variable of VODKA up to 0.8, which BaysideVI still reads; Vodka
+    // Continued and Tequila choose by themselves, and only need NVIDIA's files.
+    public static bool ReadsFgBackend(PortInfo port) => port.Def.Vodka && Mentions(port.Core, "LARP_FG_BACKEND");
+
     // Offered where it can work: a GeForce RTX, and a VODKA whose program names the file it would load.
     public static bool ReadsNr(PortInfo port, Gpu gpu) =>
         port.Def.Vodka && gpu.Rtx && Mentions(port.Core, gpu.Series >= 50 ? "nvngx_dlssnr.dll" : "dlss-nr-compat");
@@ -514,13 +458,10 @@ static class Catalog
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return false; }
     }
 
-    // Where the ports look: mfg\ and xess\ beside their program (LarpCity: bin\mfg, VODKA: mfg and xess).
+    // Where the ports look: mfg\ and xess\ beside their program.
     public static string ExtraDir(PortInfo port, Extra extra) => Path.Combine(Path.GetDirectoryName(port.Core)!, extra.Folder);
 
     public static bool ExtraInstalled(PortInfo port, Extra extra) => extra.Files.All(f => File.Exists(Path.Combine(ExtraDir(port, extra), f.Name)));
-
-    // shortcut: by name. Only VODKA reads XeSS (upscaler and frame generation); larp.exe 1.3.0 holds no XeSS code.
-    public static bool ReadsXess(PortInfo port) => port.Def.Vodka;
 
     public static void InstallExtra(PortInfo port, Extra extra, Action<int> progress, Action<string> log)
     {
@@ -570,36 +511,6 @@ static class Catalog
         if (!Directory.Exists(dir)) return;
         foreach (var (name, _, _) in extra.Files) File.Delete(Path.Combine(dir, name));
         if (!Directory.EnumerateFileSystemEntries(dir).Any()) Directory.Delete(dir);
-    }
-
-    // ---------------------------------------------------------------- VI-Ultrawide (menus and HUD on a screen that is not 16:9)
-
-    // outcome's mod, one dxgi.dll beside the port's program (VODKA has it built in). Its repository names no licence,
-    // so it is never shipped: it comes from the author's latest release, at the user's request, with GitHub's SHA-256.
-    const string UltrawideRepo = "outcome/VI-Ultrawide";
-    public static string UltrawideDll(PortInfo port) => Path.Combine(Path.GetDirectoryName(port.Core)!, "dxgi.dll");
-
-    // Off: the DLL steps aside under another name, nothing is deleted. On: the one put aside comes back, whatever
-    // its version (it may be the user's own); only without it is the latest release downloaded.
-    public static void SetUltrawideDll(PortInfo port, bool on, Action<int> progress, Action<string> log)
-    {
-        string dll = UltrawideDll(port), aside = dll + ".off";
-        if (!on) { if (File.Exists(dll)) File.Move(dll, aside, overwrite: true); return; }
-        if (File.Exists(dll)) return;
-        if (File.Exists(aside)) { File.Move(aside, dll); return; }
-        var release = Api(UltrawideRepo + "/releases/latest");
-        string tag = release.GetProperty("tag_name").GetString() ?? "";
-        foreach (var asset in release.GetProperty("assets").EnumerateArray())
-            if (asset.GetProperty("name").GetString() == "dxgi.dll" && Asset(UltrawideRepo, tag, asset) is { } a)
-            {
-                string part = dll + ".part";
-                File.Delete(part);
-                try { Download(a.url, a.digest, a.size, part, progress, minutes: 5); File.Move(part, dll); }
-                finally { File.Delete(part); }
-                log($"VI-Ultrawide {tag} -> {dll}");
-                return;
-            }
-        throw new AppError("download", "VI-Ultrawide");
     }
 
     // ---------------------------------------------------------------- NVIDIA Streamline (frame generation through Streamline)
@@ -698,12 +609,10 @@ static class Catalog
     // In a port's folder, the user's own: an update never replaces one that exists.
     static readonly HashSet<string> UserOwned = new(StringComparer.OrdinalIgnoreCase)
     {
-        "data", "cache", "logs", "mods", "options.ini", "controls.ini", "settings.ini", "game-dir.txt", "game-folder.txt", "user.ps1", "user.env", Ports.Stamp,
-        "launcher.ini", @"bin\controls.ini",  // larp-amd: its launcher's choices, and the keys it also reads beside larp.exe
-        @"bin\bindings.ini",  // Jaxe: the keys the player set
+        "data", "cache", "logs", "mods", "settings.ini", "bindings.ini", Ports.Stamp,
         "lmb.toml",  // LarpMoreBetter: every choice of its launcher and of its F10 menu
     };
-    static bool Owned(string name) => UserOwned.Contains(name.Split('\\')[0]) || UserOwned.Contains(name);
+    static bool Owned(string name) => UserOwned.Contains(name.Split('\\')[0]);
 
     // leaving: the package of the version being left, when an older one is installed over it (see Lay).
     public static void UpdateOver(PortInfo port, Offer offer, string backups, Action<int> progress, Offer? leaving = null)
@@ -713,8 +622,9 @@ static class Catalog
         try
         {
             // Everything is downloaded and unpacked before the first file of the port is touched.
-            Download(offer, zip, leaving == null ? progress : p => progress(p / 2));
+            Download(offer.Url, offer.Digest, offer.Size, zip, leaving == null ? progress : p => progress(p / 2));
             Extract(zip, stage);
+            Ports.WriteStamp(stage, offer.Id, offer.Tag);  // BaysideVI's program is named vodka.exe: only the stamp tells it here
             if (Ports.Inspect(stage) == null) throw new AppError("archive", "no port inside");
             if (leaving != null)
             {
@@ -744,7 +654,7 @@ static class Catalog
             foreach (var file in Directory.EnumerateFiles(stage, "*", SearchOption.AllDirectories))
             {
                 string name = Path.GetRelativePath(stage, file), live = Files.Guarded(root, name), kept = Files.Guarded(backup, name);
-                // What the user set or made stays as it is, whatever the archive brings (a fresh options.ini...).
+                // What the user set or made stays as it is, whatever the archive brings (a fresh settings.ini...).
                 if (Owned(name) && File.Exists(live)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(kept)!);
                 Directory.CreateDirectory(Path.GetDirectoryName(live)!);
@@ -778,7 +688,7 @@ static class Catalog
 
     public static Version ParseVersion(string text)
     {
-        var m = Regex.Match(text, @"(\d+\.\d+)(\.\d+)?");  // two numbers too: larp-amd's "amd-4.7" is 4.7.0
+        var m = Regex.Match(text, @"(\d+\.\d+)(\.\d+)?");  // two numbers too: "v4.7" is 4.7.0
         return m.Success ? Version.Parse(m.Groups[1].Value + (m.Groups[2].Success ? m.Groups[2].Value : ".0")) : new Version(0, 0, 0);
     }
 }

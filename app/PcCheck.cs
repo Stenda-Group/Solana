@@ -8,7 +8,7 @@ namespace Solana;
 // to show in its own language.
 sealed record PcFinding(string Id, string Level, string Text, long Bytes = 0);
 
-// What the ports' guides tell people to check before blaming the port (VODKA's "PC Setup", LarpCity's troubleshooting):
+// What the ports' guides tell people to check before blaming the port (VODKA's "PC Setup", LarpMoreBetter's guide):
 // read-only, nothing is changed here.
 static class PcCheck
 {

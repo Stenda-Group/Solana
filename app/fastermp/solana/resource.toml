@@ -1,7 +1,0 @@
-# Written again each time Solana hosts a game.
-description = "Solana Cheat (F7 or /solana) for admins and guests"
-version = "1.1"
-server_scripts = ["server.luau"]
-client_scripts = ["client.luau"]
-ui_page = "ui/index.html"
-files = ["ui/index.html", "ui/menu.css", "ui/menu.js", "ui/vehicles.js", "ui/labels.js", "ui/lang.js"]

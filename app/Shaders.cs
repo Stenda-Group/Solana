@@ -3,27 +3,16 @@ using System.Text.RegularExpressions;
 
 namespace Solana;
 
-// Shaders prepared before playing, so that the first minutes of a game do not stutter. Each port has its own way:
-//   VODKA, BaysideVI: "vodka.exe prepare-shaders <game folder> --pipelines" (the Full mode of VODKA's own launcher),
-//     which prints "PROGRESS <done>/<total>"; stopping it is safe, what is done is kept.
-//   a port whose launch script has a -Preload switch (Funk Larp: 0 done, 2 failed, 3 incomplete): the script, with it;
-//   LarpCity: "LARP_PRELOAD=1" on a normal start makes the pipelines the earlier games listed, then leaves; its
-//     script clears every LARP_* variable, so it goes through a copy of the script (as another data folder does).
-// Clancy, Jaxe and LarpMoreBetter do it in their own launcher. All but VODKA only know what an earlier game has shown them.
+// Shaders prepared before playing, so that the first minutes of a game do not stutter: "<program> prepare-shaders
+// <game folder> --pipelines" (the Full mode of the ports' own launchers), which prints "PROGRESS <done>/<total>";
+// stopping it is safe, what is done is kept. LarpMoreBetter does it in its own launcher.
 static class Shaders
 {
-    const string PreloadScript = @"bin\launch-preload.ps1";
-
-    public static string? Way(PortInfo port) =>
-        port.Def.Vodka ? "vodka"
-        : port.Script && Ports.ScriptSwitches(port).Contains("Preload") ? "switch"
-        : port.Script && port.Def.Profiles ? "larp"
-        : null;
+    public static bool Can(PortInfo port) => port.Def.Vodka;
 
     // VODKA 0.8.0: "Pass --console to offline shader preparation so Series S prepares the same pipelines it uses in game".
-    // shortcut: VODKA itself only; BaysideVI (VODKA 0.7.3 underneath) gets it once its own version says it is built on 0.8.
-    internal static bool ConsoleAware(PortInfo port) => port.Def.Id == "vodka" && Ports.VersionKey(port.Version) >= new Version(0, 8, 0);
-    static bool AsSeriesS(PortInfo port, PortPrefs prefs) => prefs.SeriesS && ConsoleAware(port);
+    // Vodka Continued has it; Tequila 0.7.1's prepare-shaders takes no console, BaysideVI is built on an older VODKA.
+    static bool AsSeriesS(PortInfo port, PortPrefs prefs) => prefs.SeriesS && port.Def.Id == "continued";
 
     // What "prepared" was said of: this program, this driver and, where the port prepares for it, Series S. Another of
     // any makes them again.
@@ -39,7 +28,7 @@ static class Shaders
     // had for weeks (19/12/2026). Preparing through Solana is a choice, never a requirement.
     // shortcut: "some shaders", not "all of them"; a port makes the missing ones as it plays.
     public static string State(PortInfo port, PortPrefs prefs, Gpu gpu) =>
-        Way(port) == null ? "none"
+        !Can(port) ? "none"
         : prefs.ShadersFor.Length == 0 ? (HasCache(port) ? "ready" : "never")
         : prefs.ShadersFor == Stamp(port, gpu, prefs) ? "ready" : "stale";
 
@@ -52,32 +41,11 @@ static class Shaders
 
     public static LaunchPlan Plan(PortInfo port, PortPrefs prefs)
     {
-        string home = Path.GetDirectoryName(port.Core)!, dir = Ports.GameDir(port, prefs);
-        switch (Way(port))
-        {
-            case "vodka":
-                var env = new Dictionary<string, string> { ["LARP_GAME_DIR"] = dir, ["NO_COLOR"] = "1" };
-                if (Directory.Exists(Path.Combine(home, "shader-replace"))) env["LARP_SHADER_REPLACE"] = Path.Combine(home, "shader-replace");
-                string console = AsSeriesS(port, prefs) ? " --console series-s" : "";
-                return new LaunchPlan(port.Core, $"prepare-shaders \"{dir}\" --pipelines{console}", home, env, $"{Path.GetFileName(port.Core)} prepare-shaders --pipelines{console}");
-            case "switch":
-            case "larp":
-                bool own = Way(port) == "switch";
-                string script = own ? port.Def.Script! : PreloadScript;
-                string tail = (own ? " -Preload" : "") + (prefs.SeriesS && Ports.ScriptSwitches(port).Contains("SeriesS") ? " -SeriesS" : "");
-                return new LaunchPlan(Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe"),
-                    $"-NoProfile -ExecutionPolicy Bypass -File \"{Path.Combine(port.Folder, script)}\"{tail}", port.Folder, new(),
-                    $"powershell -NoProfile -ExecutionPolicy Bypass -File {script}{tail}");
-            default: throw new AppError("unexpected", "shaders");
-        }
-    }
-
-    // LarpCity's script with LARP_PRELOAD set, before the first variable it sets itself (so after it has cleared them).
-    internal static string PreloadCopy(string script)
-    {
-        var first = Regex.Match(script, @"(?m)^\$env:LARP_DATA_DIR\s*=");
-        if (!first.Success) throw new AppError("no_preload_hook");
-        return script.Insert(first.Index, "$env:LARP_PRELOAD = '1'\r\n");
+        string home = Path.GetDirectoryName(port.Core)!;
+        var env = new Dictionary<string, string> { ["LARP_GAME_DIR"] = prefs.GameDir, ["NO_COLOR"] = "1" };
+        if (Directory.Exists(Path.Combine(home, "shader-replace"))) env["LARP_SHADER_REPLACE"] = Path.Combine(home, "shader-replace");
+        string console = AsSeriesS(port, prefs) ? " --console series-s" : "";
+        return new LaunchPlan(port.Core, $"prepare-shaders \"{prefs.GameDir}\" --pipelines{console}", home, env, $"{Path.GetFileName(port.Core)} prepare-shaders --pipelines{console}");
     }
 
     // "PROGRESS 128/9000" -> 1; null for any other line. Colours a port may print are dropped first.
@@ -94,14 +62,12 @@ static class Shaders
     public static int Run(PortInfo port, PortPrefs prefs, Action<int> progress, Action<string> log, Action<Process> started)
     {
         var plan = Plan(port, prefs);
-        if (Way(port) == "larp") Files.WriteText(Files.Guarded(port.Folder, PreloadScript), PreloadCopy(File.ReadAllText(port.ScriptPath)));
         var info = new ProcessStartInfo(plan.File, plan.Arguments)
         {
             WorkingDirectory = plan.WorkingDirectory, UseShellExecute = false, CreateNoWindow = true,
             RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true,
+            StandardOutputEncoding = System.Text.Encoding.UTF8, StandardErrorEncoding = System.Text.Encoding.UTF8,  // a folder's accents
         };
-        // VODKA writes UTF-8 (a folder's accents); a script writes in the console's own code page.
-        if (Way(port) == "vodka") info.StandardOutputEncoding = info.StandardErrorEncoding = System.Text.Encoding.UTF8;
         foreach (var (k, v) in plan.Env) info.Environment[k] = v;
         log("> " + plan.Display);
         using var proc = new Process { StartInfo = info };

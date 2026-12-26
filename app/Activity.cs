@@ -15,11 +15,11 @@ static class Activity
     // The page's requests that are something the player did; the others are the page reading its state.
     static readonly HashSet<string> Deeds = new()
     {
-        "install", "installUpdate", "rollback", "installVersion", "clearCache", "fg", "runtimes", "mfg", "xessFg", "ultrawide", "extra", "extraRemove",
-        "select", "addFolder", "installFolder", "removePort", "prefs", "gameDir", "play", "saveOptions", "saveBindings", "createControls",
+        "install", "installUpdate", "installVersion", "clearCache", "fg", "runtimes", "mfg", "xessFg", "ultrawide", "extra", "extraRemove",
+        "select", "addFolder", "installFolder", "removePort", "prefs", "gameDir", "play", "saveOptions",
         "shaders", "shadersStop", "pcOpen", "modToggle", "modRemove", "modAdd", "saveToggle", "saveDelete", "saveImport", "saveCopy", "open", "openRepo",
         "accRegister", "accLogin", "accDiscord", "accForgot", "accRename", "accLogout", "accDelete", "friendAdd", "friendAccept", "friendRemove",
-        "internet", "onlineSave", "host", "connTest", "sendLogs", "connect", "favorite", "forget", "onlineRemove",
+        "sendLogs",
     };
 
     public static void Request(string action, JsonObject m)

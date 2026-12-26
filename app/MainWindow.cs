@@ -17,11 +17,9 @@ sealed class MainWindow : Form
     static readonly Color Background = Color.FromArgb(11, 8, 22);
     static readonly Assembly Self = typeof(MainWindow).Assembly;
 
-    // Share only the two catalogue scripts with the FasterMP menu. Keep the server files out of the web view.
     static readonly Dictionary<string, string> Resources = Self.GetManifestResourceNames()
-        .Select(n => (Name: n, Path: n.Replace('\\', '/')))
-        .Where(r => r.Path.StartsWith("www/") || r.Path is "fastermp/solana/ui/vehicles.js" or "fastermp/solana/ui/labels.js")
-        .ToDictionary(r => r.Path.StartsWith("www/") ? r.Path[4..] : r.Path, r => r.Name, StringComparer.OrdinalIgnoreCase);
+        .Select(n => (Name: n, Path: n.Replace('\\', '/'))).Where(r => r.Path.StartsWith("www/"))
+        .ToDictionary(r => r.Path[4..], r => r.Name, StringComparer.OrdinalIgnoreCase);
 
     WebView2 _view = NewView();
     int _revivals;
