@@ -46,8 +46,9 @@ Pick a port, press Play. One file, no install, five languages.</p>
 
 Solana tells you, for each port, whether it works with your card.
 
-LarpMoreBetter 0.9 prepares the game itself (its *Native Setup*: about 65 GB on an NTFS drive, shaders made again).
-Solana says so before it installs that version, and never moves a 0.8 to it by itself.
+LarpMoreBetter 0.9 prepares the game itself: *Native Setup* in its launcher, about 65 GB on an NTFS drive, shaders
+made again. Solana says so before it installs that version, never moves a 0.8 to it by itself, and shows the version
+the game really runs on until the setup is done.
 
 ## Saves
 

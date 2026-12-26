@@ -19,6 +19,9 @@ sealed record PortDef(string Id, string Name, string Repo, string[] Cores, strin
 sealed record PortInfo(string Folder, string Kind, string Version, string Core)
 {
     public PortDef Def => Ports.DefOf(Kind);
+    // LarpMoreBetter 0.9 or newer laid over a 0.8: the version its launcher has yet to prepare (Native Setup), while the
+    // game still starts on the older program, in bin. Empty otherwise.
+    public string AwaitingSetup => Def.Id == "lmb" && Core.StartsWith(Folder + @"\bin\", StringComparison.OrdinalIgnoreCase) ? Ports.OwnVersion(Folder, "release-manifest.json") : "";
 }
 
 static class Ports
@@ -72,7 +75,7 @@ static class Ports
                 "bayside" => Path.GetFileName(folder).Contains("bayside", StringComparison.OrdinalIgnoreCase),  // unpacked by hand: BaysideVI-v4.0.0-win64
                 _ => true,
             };
-            if (match) return new PortInfo(folder, def.Name, VersionOf(folder, def), Path.Combine(folder, exe));
+            if (match) return new PortInfo(folder, def.Name, VersionOf(folder, def, exe), Path.Combine(folder, exe));
         }
         return null;
     }
@@ -84,15 +87,20 @@ static class Ports
     }
 
     // The version a port says it is: LarpMoreBetter's own file, Solana's stamp, the folder's name, the changelog.
-    static string VersionOf(string folder, PortDef def)
+    // The version LarpMoreBetter writes in one of its own files, or "".
+    internal static string OwnVersion(string folder, string file)
+    {
+        try { return Regex.Match(File.ReadAllText(Path.Combine(folder, file)), @"""version""\s*:\s*""v?([\w.-]{1,40})""") is { Success: true } v ? v.Groups[1].Value : ""; }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { return ""; }
+    }
+
+    static string VersionOf(string folder, PortDef def, string exe)
     {
         try
         {
-            // LarpMoreBetter also updates itself, and by hand: what it says comes before our stamp. bin\version.json is
-            // the one of the versions before 0.9, left in place by an update.
-            if (def.Id == "lmb")
-                foreach (var own in new[] { "release-manifest.json", @"bin\version.json" }.Select(f => Path.Combine(folder, f)).Where(File.Exists))
-                    if (Regex.Match(File.ReadAllText(own), @"""version""\s*:\s*""v?([\w.-]{1,40})""") is { Success: true } l) return l.Groups[1].Value;
+            // LarpMoreBetter also updates itself, and by hand: what it says comes before our stamp. The program that runs
+            // tells which file: bin\version.json up to 0.8, still the one in use until 0.9's Native Setup is done.
+            if (def.Id == "lmb" && OwnVersion(folder, exe.StartsWith(@"bin\") ? @"bin\version.json" : "release-manifest.json") is { Length: > 0 } own) return own;
             string stamp = Path.Combine(folder, Stamp);
             // "v0.7.1" and "vodka-continued-1.1.1" are shown as their number.
             if (File.Exists(stamp) && Regex.Match(File.ReadAllText(stamp), @"""tag""\s*:\s*""(?:vodka-continued-|v)?([\w.-]{1,40})""") is { Success: true } s) return s.Groups[1].Value;

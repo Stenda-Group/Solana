@@ -661,7 +661,9 @@ sealed partial class Bridge
                 SetUpdate(port, "checking");
                 var offer = Catalog.Offer(port.Def.Id, _gpu) ?? throw new AppError("feed", port.Kind);
                 // A port that names no version (unpacked by hand) is offered the latest once: the stamp then tells.
-                if (port.Version.Length > 0 && Catalog.ParseVersion(offer.Tag) <= Catalog.ParseVersion(port.Version)) { Found(port, null); SetUpdate(port, "latest", port.Version); return; }
+                // LarpMoreBetter waiting for its setup already has the package: it is not offered again.
+                string has = port.AwaitingSetup.Length > 0 ? port.AwaitingSetup : port.Version;
+                if (has.Length > 0 && Catalog.ParseVersion(offer.Tag) <= Catalog.ParseVersion(has)) { Found(port, null); SetUpdate(port, "latest", port.Version); return; }
                 // The version the user chose to leave (Versions): never put back by itself, installed when asked.
                 bool kept, auto;
                 lock (_lock)
@@ -827,7 +829,7 @@ sealed partial class Bridge
             selected = new
             {
                 folder = port.Folder, kind = port.Kind, version = port.Version, core = Path.GetFileName(port.Core), id = port.Def.Id,
-                fit = Catalog.Fit(port.Def, _gpu), ownLauncher = port.Def.OwnLauncher,
+                fit = Catalog.Fit(port.Def, _gpu), ownLauncher = port.Def.OwnLauncher, setup = port.AwaitingSetup,
                 // What Solana sets on this port: the pages and switches follow it.
                 can = new { tune = vodka, mods = vodka },
                 // A port opened through its own launcher asks for the game's folder there.
@@ -858,7 +860,7 @@ sealed partial class Bridge
             ports = _ports.Select(p => new
             {
                 folder = p.Folder, kind = p.Kind, version = p.Version, id = p.Def.Id,
-                fit = Catalog.Fit(p.Def, _gpu), ownLauncher = p.Def.OwnLauncher,
+                fit = Catalog.Fit(p.Def, _gpu), ownLauncher = p.Def.OwnLauncher, setup = p.AwaitingSetup,
                 canRuntimes = Catalog.RuntimesMissing(p), update = UpdateState(p), caches = Ports.CacheDirs(p).Count > 0,
             }),
             port = selected, update, log,

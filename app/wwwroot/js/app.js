@@ -196,7 +196,7 @@ function homePage() {
           : `<button class="play" data-act="play" ${canPlay ? '' : 'disabled'}>${ICON.play}${t('play')}</button>`}
         <span class="why">${esc(why)}</span>
       </div>
-      ${p.ownLauncher ? `<p class="lead small">${t('home.ownLauncher', esc(p.kind))}</p>` : ''}
+      ${p.ownLauncher ? `<p class="lead small">${p.setup ? t('lmb.wait', esc(p.setup), esc(p.version)) : t('home.ownLauncher', esc(p.kind))}</p>` : ''}
       ${p.gameDirOk ? '' : `<div class="card row" style="margin-top:18px;max-width:560px"><b class="grow">${t('home.where')}</b><button class="btn primary small" data-act="gameDir">${ICON.folder}${t('home.choose')}</button></div>`}
     </div>
     <div class="side rise">${crashCard()}${up}${friends}${news}</div></div>
@@ -236,7 +236,7 @@ function portRow(x) {
   return `<div class="prow here ${sel ? 'sel' : ''}">
       <div class="pname"><b>${esc(x.kind)}</b><small>${esc(x.version)}</small></div>
       <div class="badges">${fitBadge(x)}</div>
-      <div class="pinfo small"><div class="muted ellipsis" title="${esc(x.folder)}">${esc(x.folder)}</div><div class="upd ${tone}">${u.status === 'failed' ? esc(failText(u.detail)) : t('upd.s.' + u.status, esc(ver(u.detail)))}</div></div>
+      <div class="pinfo small"><div class="muted ellipsis" title="${esc(x.folder)}">${esc(x.folder)}</div><div class="upd ${x.setup ? 'gold' : tone}">${x.setup ? t('lmb.wait', esc(x.setup), esc(x.version)) : u.status === 'failed' ? esc(failText(u.detail)) : t('upd.s.' + u.status, esc(ver(u.detail)))}</div></div>
       <div class="pacts">
         ${u.available && familyOf(x.id)?.notes ? `<button class="btn small ghost" data-act="notes" data-id="${x.id}">${t('lib.notes')}</button>` : ''}
         ${u.available ? `<button class="btn small primary" data-act="installUpdate" ${f} ${busy || S.running ? 'disabled' : ''}>${ICON.down}${t('upd.installNow')}</button>` : ''}

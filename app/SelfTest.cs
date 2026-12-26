@@ -95,6 +95,10 @@ static class SelfTest
         Check("families: LarpMoreBetter 0.8 is known, says its version, and opens its own launcher in its window", Ports.Inspect(old) is { Kind: "LarpMoreBetter", Version: "0.8.1" } l8 && l8.Def is { OwnLauncher: true, Vodka: false }
             && Game.Plan(l8, new PortPrefs()) is { Window: true } p8 && p8.File.EndsWith("larp-launcher.exe") && Ports.ModsDir(l8) == Path.Combine(old, "bin", "mods") && Ports.DataDir(l8) == Path.Combine(old, "data")
             && Ports.Inspect(Path.Combine(old, "bin")) == null && Ports.ProcessNames.Contains("larp-znver5"), Ports.Inspect(old)?.ToString() ?? "not a port");
+        string waiting = Text(Text(Text(Make("LMB waiting", "larp-launcher.exe", @"bin\larp.exe"), "README.txt", "LMB LAUNCHER v0.9.0\n"), "release-manifest.json", "{ \"version\": \"0.9.0\" }"), @"bin\version.json", "{ \"version\": \"0.8.1\" }");
+        Ports.WriteStamp(waiting, "lmb", "v0.9.0");
+        Check("families: 0.9 laid over a 0.8 is still the 0.8 that runs, and says its setup is awaited", Ports.Inspect(waiting) is { Version: "0.8.1", AwaitingSetup: "0.9.0" } && Ports.Inspect(both)!.AwaitingSetup == ""
+            && Ports.Inspect(fresh)!.AwaitingSetup == "" && Ports.Inspect(old)!.AwaitingSetup == "", $"{Ports.Inspect(waiting)}");
         Check("families: LarpMoreBetter 0.9 is known before its setup, and after it with the older bin left in place", Ports.Inspect(fresh) is { Kind: "LarpMoreBetter", Version: "0.9.0" } && Ports.Inspect(both) is { Kind: "LarpMoreBetter", Version: "0.9.0" } l9
             && l9.Core == Path.Combine(both, "larp.exe") && Ports.ModsDir(l9) == Path.Combine(both, "mods"), $"{Ports.Inspect(fresh)} / {Ports.Inspect(both)}");
 
